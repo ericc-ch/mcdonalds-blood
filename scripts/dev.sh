@@ -7,4 +7,4 @@ sh scripts/build.sh
 mkdir -p data
 export PORT="${PORT:-3000}"
 export CATALOG_DB="${CATALOG_DB:-data/catalog.sqlite}"
-exec ./target/mcmaster-server
+exec ./target/mcdonnell-server

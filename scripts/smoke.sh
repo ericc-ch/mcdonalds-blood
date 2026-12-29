@@ -1,11 +1,14 @@
 #!/usr/bin/env sh
 # Checks a running server: sh scripts/smoke.sh [base url]. Creates a throwaway account and order.
+# Set ORIGIN_KEY if the server has one.
 set -eu
 B="${1:-http://localhost:3000}"
+KEY="${ORIGIN_KEY:-}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fails=0
 
+curl() { command curl -H "X-Origin-Key: $KEY" "$@"; }
 check() { # name, expected, actual
   if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi
 }
@@ -17,6 +20,11 @@ for path in / /c/fasteners /c/fasteners/socket-head-screws '/s?q=m6+bolt' /p/912
   /cad3d.wasm /js/blood-dom.min.js /js/blood-gpu.min.js /sitemap.xml /robots.txt; do
   check "GET $path" 200 "$(status "$B$path")"
 done
+for path in /og/home.png /og/c/fasteners.png /og/c/fasteners/socket-head-screws.png /og/p/91251A101.png; do
+  check "GET $path" '200 image/png' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$B$path")"
+done
+check 'unknown preview' 404 "$(status "$B/og/p/nope.png")"
+check 'product page names its preview' 1 "$(curl -s "$B/p/91251A101" | grep -c 'og:image" content="http[^"]*/og/p/91251A101.png"')"
 check 'unknown page' 404 "$(status "$B/nope")"
 check 'WASM type' application/wasm "$(header content-type "$B/cad3d.wasm")"
 
@@ -37,7 +45,8 @@ check 'quantity is capped' '"cart_count":9999' "$(curl -s -b "$T/guest" "$B/api/
 
 # An account's cart and orders stay private when someone sends its internal id as a guest cookie.
 email="smoke-$(date +%s)-$$@example.com"
-check 'register' 303 "$(status -c "$T/user" -b "$T/user" -d "email=$email&name=Smoke&password=smoke-test-password" "$B/register")"
+me="smoke-$$-$(date +%s)" # stands in for a visitor's address, so repeat runs do not hit the limit
+check 'register' 303 "$(status -H "CF-Connecting-IP: $me" -c "$T/user" -b "$T/user" -d "email=$email&name=Smoke&password=smoke-test-password" "$B/register")"
 status -c "$T/user" -b "$T/user" -d 'part=91251A101&qty=12' "$B/cart/add" >/dev/null
 order="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$T/user" -b "$T/user" -d 'customer_name=Smoke&address=1+Test+St,+Chicago,+IL+60601' "$B/checkout")"
 check 'owner sees the order' 200 "$(status -b "$T/user" "$order")"
@@ -48,6 +57,16 @@ for id in 1 2 3 4 5 6 7 8 9 10; do
 done
 check 'forged account ids see nothing' 0 "$leaks"
 check 'cross-site POST' 403 "$(status -H 'Sec-Fetch-Site: cross-site' -d 'part=91251A101' "$B/cart/add")"
+for n in 1 2 3 4 5; do
+  check "wrong password $n" 401 "$(status -H "CF-Connecting-IP: $me-guess" -d 'email=a@example.com&password=wrong' "$B/login")"
+done
+check 'sixth attempt is refused' 429 "$(status -H "CF-Connecting-IP: $me-guess" -d 'email=a@example.com&password=wrong' "$B/login")"
+check 'other visitors can still sign in' 401 "$(status -H "CF-Connecting-IP: $me-other" -d 'email=a@example.com&password=wrong' "$B/login")"
+
+if [ -n "$KEY" ]; then
+  check 'no key, no page' 403 "$(command curl -s -o /dev/null -w '%{http_code}' "$B/")"
+  check 'health check needs no key' 200 "$(command curl -s -o /dev/null -w '%{http_code}' "$B/api/health")"
+fi
 check 'still healthy' 200 "$(status "$B/api/health")"
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }

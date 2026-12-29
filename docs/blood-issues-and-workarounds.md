@@ -8,7 +8,7 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 
 ### 1.1 The WebGL2 context has no depth buffer
 - **What happened**: `js/blood-gpu.js` creates its context with `{ antialias: false, depth: false }`, and the `BWGL` opcodes include no depth test or face culling. Drawing a 3D mesh in file order puts far triangles on top of near ones.
-- **Workaround**: `blood/cad3d/mesh.blood` builds a BSP tree once per model and emits triangles back to front each frame. Sorting by triangle centre is simpler but wrong for long, thin triangles such as the sides of a screw. `mesh_tests.blood` compares the painted order with the true nearest surface from 60 angles.
+- **Workaround**: `blood/solid/mesh.blood` builds a BSP tree once per model and emits triangles back to front each frame. Sorting by triangle centre is simpler but wrong for long, thin triangles such as the sides of a screw. `mesh_tests.blood` compares the painted order with the true nearest surface from 60 angles.
 - **Also**: with no antialiasing, the canvas is drawn at 2x or more and scaled down by the browser.
 - **Upstream fix**: an opt-in `depth: true` context and a depth-test opcode.
 
@@ -71,6 +71,18 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 ### 3.8 No type aliases
 - **What happened**: `type Host = web.IslandHost<State, Msg>` is refused, because `type` only declares refined types.
 - **Workaround**: write the full type each time.
+
+### 3.9 Two patterns must name the same parameter alike
+- **What happened**: routing `/og/c/{file}` next to `/og/c/{cat}/{sub}` compiles, then stops the server at startup with a route conflict.
+- **Workaround**: use the same name in the same position (`{cat}`).
+
+### 3.10 The `svg` package draws no text
+- **What happened**: `svg.render` ignores `<text>`, and link previews need PNG images with a title on them.
+- **Workaround**: `scripts/gen_glyphs.py` turns a font into outlines once, and `blood/catalog/og.blood` draws text as paths. `image.png_encode` does the rest.
+
+### 3.11 A new dependency needs `blood pkg lock`
+- **What happened**: after adding a `Dep`, both `blood pkg fetch` and `blood check` stop with `the dep has no locked entry`.
+- **Workaround**: run `blood pkg lock` and commit `package.lock`.
 
 ---
 

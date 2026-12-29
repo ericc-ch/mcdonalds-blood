@@ -1,4 +1,4 @@
-/// Static site generator using `blood-web` (`web_build.Site`) for the McMaster-Blood home page
+/// Static site generator using `blood-web` (`web_build.Site`) for the McDonnell home page
 /// and all 12 static category hub pages at 1,000,000-SKU catalog scale (<20ms build via summary index).
 namespace ssg
 
@@ -21,32 +21,33 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
 
     // Static Home Page (/) — decoupled cached shell (cart/auth hydrated via /api/session)
     let home_meta = catalog.PageMeta {
-        title: "McMaster-Blood Industrial Supply — 1,000,000 In-Stock Engineering Parts",
+        title: "McDonnell Industrial Supply — 1,000,000 In-Stock Engineering Parts",
         description: "Fast industrial hardware catalog built in Blood and blood-web with 1,000,000 parametric SKUs.",
-        canonical_path: site.canonical("/"),
+        canonical_path: "/",
     }
-    let home_doc = catalog.build_document(home_meta, { mut v => catalog.draw_home_main(idx, mut v) })
+    let home_doc = catalog.build_document(site.origin, home_meta, { mut v => catalog.draw_home_main(idx, mut v) })
     site.add_page("/", home_doc)
 
     // Static Category Hub pages (/c/{cat}) for all 12 categories
     for ci in 0u64..idx.cats.len() {
         let c = idx.cats[ci]
         let c_meta = catalog.PageMeta {
-            title: "${c.name} — McMaster-Blood Industrial Supply",
+            title: "${c.name} — McDonnell Industrial Supply",
             description: c.summary.clone(),
-            canonical_path: site.canonical("/c/${c.slug}"),
+            canonical_path: "/c/${c.slug}",
+            og_image: "/og/c/${c.slug}.png",
         }
-        let c_doc = catalog.build_document(c_meta, { mut v => catalog.draw_category_hub_main(idx, c, mut v) })
+        let c_doc = catalog.build_document(site.origin, c_meta, { mut v => catalog.draw_category_hub_main(idx, c, mut v) })
         site.add_page("/c/${c.slug}", c_doc)
     }
 
     // Static 404 page
     let nf_meta = catalog.PageMeta {
-        title: "Page Not Found — McMaster-Blood Industrial Supply",
+        title: "Page Not Found — McDonnell Industrial Supply",
         description: "The requested catalog page or part number was not found.",
         canonical_path: "",
     }
-    let nf_doc = catalog.build_document(nf_meta, { mut v =>
+    let nf_doc = catalog.build_document(site.origin, nf_meta, { mut v =>
         v.div { v =>
             v.class("narrow-wrap")
             v.div { v =>

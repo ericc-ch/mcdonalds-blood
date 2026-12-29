@@ -4,6 +4,7 @@ Package {
     src: "."
     deps: [
         Dep { name: "web", caps: [] }
+        Dep { name: "solid", caps: [] }
     ]
     caps: []
     test_caps: []

@@ -1,6 +1,6 @@
-# McMaster-Blood
+# McDonnell
 
-> **Demo only, not a store.** Every product, price, warehouse and order is made up. Checkout charges nothing and ships nothing. This project is not affiliated with McMaster-Carr. Don't enter real personal details.
+> **Demo only, not a store.** Every product, price, warehouse and order is made up. Checkout charges nothing and ships nothing. This project is not affiliated with McMaster-Carr, whose name we can never quite remember. Don't enter real personal details.
 
 An industrial parts catalog with 1,000,000 generated SKUs, written in [Blood](https://github.com/anomalyco/blood). It copies the dense layout of McMaster-Carr and the instant feel of [NextFaster](https://github.com/ethanniser/NextFaster). One native process renders the pages, searches the catalog and stores orders in an embedded database, on a server that should cost under $3 a month.
 
@@ -16,13 +16,16 @@ Without Nix, install Blood 0.0.25, `clang` and `lld`, then run `sh scripts/dev.s
 
 ```sh
 blood check && blood lint blood/                              # types and lint
-blood test --engine native blood/cad3d/mesh_tests.blood       # 3D triangle ordering
+blood test --engine native blood/solid/mesh_tests.blood       # 3D triangle ordering
+blood test --engine native blood/solid/camera_tests.blood     # dragging the 3D view
 sh scripts/smoke.sh                                           # HTTP checks against the running server
 ```
 
-To put it online, see [docs/deployment.md](docs/deployment.md): Fly.io behind Cloudflare, about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
+To put it online, run `bun run deploy`. [docs/deployment.md](docs/deployment.md) explains the setup: Fly.io behind Cloudflare, managed with [Alchemy](https://alchemy.run), about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
 
 ## Comparison
+
+**Read this first: our data has a head start.** Our SQLite database and search index live inside the server process, so a lookup never leaves the machine. NextFaster's lives in Neon, a hosted Postgres, so every query that misses its cache crosses a network. That is a real benefit of this design and also an uneven race: we gave up sharing the data between servers, which Neon gives NextFaster. Don't read our query times as "Blood beats Next.js" or "SQLite beats Postgres".
 
 The McMaster-Carr column covers only what its public pages say. The NextFaster column comes from reading its source in December 2026. "Not checked" means exactly that.
 
@@ -38,18 +41,19 @@ The McMaster-Carr column covers only what its public pages say. The NextFaster c
 | Checkout | Real | No | **Mock**: saves an order, takes no payment |
 | Order history | Yes | Page exists, always empty | Yes, mock orders |
 | Accounts | Yes | Yes | Yes, without email verification or password reset |
-| Login rate limit | Not checked | In the app | Only through a Cloudflare rule |
+| Login rate limit | Not checked | 5 sign-ins per 15 minutes, 1 signup per 15 minutes | 5 attempts per 15 minutes, sign-in and signup together |
 | Stock and delivery dates | Real | No | **Simulated** for five warehouses |
 | CAD downloads | Real models for many parts, in many formats | No | **Simplified shapes**: STL, DXF, SVG. No STEP |
 | 3D preview | Not checked | No | Yes, draws the STL you would download |
-| Social preview images | Not checked | Yes | No |
+| Social preview images | Not checked | Yes | Yes, with a 3D render of the part |
+| Database | Not public | Postgres on Neon, **over the network** | SQLite, **inside the server process** |
 | Hosting | Not public | Vercel, Neon, Vercel Blob | One Fly.io machine, Cloudflare |
 
 ### Where this repo falls short
 
 - **The data is fake and regular.** Rules produce every size, material and price combination, so searching it is easier than searching a real catalog.
 - **CAD files are not engineering models.** They have the right nominal size and basic form. Threads, hex sockets, gear teeth, bearing balls, fitting bends and T-slots are missing, and long stock is cut short. The 2D drawings are schematic, and their proportions can differ from the STL.
-- **It is one process on one machine.** Requests are handled one at a time, and there is no failover. NextFaster runs on a platform that scales out.
+- **It is one process on one machine.** Requests are handled one at a time, there is no failover, and rate limits reset on a restart. NextFaster runs on a platform that scales out.
 - **The hosting costs are not comparable.** NextFaster's authors report $513 for a million page views in three weeks. This repo has never served that traffic, and its figure is a calculation, not a bill.
 - **No speed comparison with either site has been made.** The timings below cover only this server.
 
@@ -62,10 +66,12 @@ The McMaster-Carr column covers only what its public pages say. The NextFaster c
 
 | Path | Contents |
 | --- | --- |
-| `blood/catalog` | Data generator, search, page views, CAD and drawing output |
+| `blood/catalog` | Data generator, search, page views, CAD, drawings and preview images |
 | `blood/server` | HTTP routes, database, accounts |
 | `blood/ssg` | Builds the static pages |
 | `blood/cad3d` | 3D viewer |
+| `blood/solid` | 3D geometry, shared by the viewer and the preview images |
+| `alchemy.run.ts` | The whole deployment |
 | `vendor` | [blood-web](https://github.com/anomalyco/blood-web), unmodified |
 
 [docs/blood-issues-and-workarounds.md](docs/blood-issues-and-workarounds.md) lists the problems we hit in Blood, blood-web and bsqlite.
@@ -80,8 +86,9 @@ Taken on a developer laptop on December 29, 2026, so expect a small shared CPU t
 | Filter a subcategory | 0.52 ms |
 | Product page | 0.14 ms |
 | STL file | 0.22 ms |
+| Social preview image | 11 ms |
 | Subcategory page 50 from the database (`?mode=db`) | 24 ms |
-| Memory in use, and peak during the smoke test, in a 256 MB container | 82 MB, 98 MB |
+| Memory in use, and peak during the smoke test, in a 256 MB container | 82 MB, 99 MB |
 | Database file | 75 MB |
 | JavaScript on every page, gzipped | 5.3 KB |
 | 3D viewer, only when opened, gzipped | 102 KB |

@@ -1,4 +1,4 @@
-/* McMaster-Blood tiny navigation & live-typeahead layer (~3.4 KB gzipped):
+/* McDonnell tiny navigation & live-typeahead layer (~3.4 KB gzipped):
  * - Hover, focus, and viewport IntersectionObserver HTML partial prefetching
  * - Primary-button mousedown navigation with in-place #app-main DOM swaps
  * - Live as-you-type search autocomplete (/api/suggest) with keyboard navigation

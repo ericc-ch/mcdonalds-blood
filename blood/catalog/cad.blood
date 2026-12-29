@@ -234,7 +234,7 @@ pub fn generate_sku_stl(s: Sku, sub: Subcategory) -> str {
     let kind = sub.drawing_kind
 
     let buf = std.bytes.Bytes.new()
-    buf.push_str("solid MCMASTER_BLOOD_${s.part_number}\n")
+    buf.push_str("solid MCDONNELL_${s.part_number}\n")
 
     if kind == "screw" {
         let head_r = r * 1.5
@@ -276,7 +276,7 @@ pub fn generate_sku_stl(s: Sku, sub: Subcategory) -> str {
         push_stl_cylinder(mut buf, r, 0.0, std.f64.min(l_mm, 200.0))
     }
 
-    buf.push_str("endsolid MCMASTER_BLOOD_${s.part_number}\n")
+    buf.push_str("endsolid MCDONNELL_${s.part_number}\n")
     std.text.from_utf8_lossy(buf.view_of())
 }
 
@@ -338,7 +338,7 @@ pub fn generate_sku_dxf(s: Sku, sub: Subcategory) -> str {
 
     // Dimension & part annotations
     let text_h = std.f64.max(d * 0.35, 1.8)
-    push_dxf_text(mut buf, "TEXT", 0.0, -(d * 2.2), text_h, "MCMASTER-BLOOD PART: ${s.part_number}")
+    push_dxf_text(mut buf, "TEXT", 0.0, -(d * 2.2), text_h, "MCDONNELL PART: ${s.part_number}")
     push_dxf_text(mut buf, "TEXT", 0.0, -(d * 2.2) - text_h * 1.6, text_h * 0.85, "${sub.size_label}: ${s.size_label} (${fmt_mm_x100(s.size_mm_x100)} mm)  |  ${sub.length_label}: ${s.length_label}")
     push_dxf_text(mut buf, "TEXT", 0.0, -(d * 2.2) - text_h * 3.1, text_h * 0.85, "MATERIAL: ${s.material}  |  FINISH: ${s.finish}")
 

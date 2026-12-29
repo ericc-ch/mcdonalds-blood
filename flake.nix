@@ -1,5 +1,5 @@
 {
-  description = "McMaster-Blood dev shell: the pinned Blood toolchain plus wasm-ld";
+  description = "McDonnell dev shell: the pinned Blood toolchain plus wasm-ld";
 
   # bloodbend packages the Blood release this project locks in package.lock (v0.0.25).
   inputs.bloodbend.url = "github:ericc-ch/bloodbend";

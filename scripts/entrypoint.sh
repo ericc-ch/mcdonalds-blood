@@ -7,4 +7,4 @@ if [ ! -f "$CATALOG_DB" ]; then
   mv "$CATALOG_DB.tmp" "$CATALOG_DB"
 fi
 chown -R app: "$(dirname "$CATALOG_DB")"
-exec setpriv --reuid=app --regid=app --clear-groups /app/mcmaster-server
+exec setpriv --reuid=app --regid=app --clear-groups /app/mcdonnell-server

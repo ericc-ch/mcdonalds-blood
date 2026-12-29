@@ -8,7 +8,10 @@ namespace catalog
 pub struct PageMeta {
     pub title: str
     pub description: str
+    /// Path on this site. Empty for pages that should not be indexed or shared.
     pub canonical_path: str
+    /// Path of the social preview image.
+    pub og_image: str = "/og/home.png"
     pub css_url: str = "/catalog.css"
     pub js_url: str = "/nav.js"
     pub search_q: str = ""
@@ -92,7 +95,7 @@ pub fn draw_header(meta: PageMeta, mut v: web.View<web.NoMsg>) {
             // Zone 1: Single-line brand wordmark
             v.a("/") { v =>
                 v.class("brand")
-                v.text("McMaster-Blood")
+                v.text("McDonnell")
             }
             // Zone 2: Integrated search + clean single-line navigation links
             v.div { v =>
@@ -169,7 +172,7 @@ pub fn draw_footer(mut v: web.View<web.NoMsg>) {
             v.class("site-footer__inner")
             v.div { v =>
                 v.class("site-footer__brand")
-                v.span { v => v.class("site-footer__title"); v.text("McMaster-Blood Demo") }
+                v.span { v => v.class("site-footer__title"); v.text("McDonnell Demo") }
                 v.span { v => v.class("site-footer__sep"); v.aria_hidden(); v.text("·") }
                 v.span { v => v.text("Fake storefront · Synthetic 1,000,000-SKU catalog · Not affiliated with McMaster-Carr") }
             }
@@ -186,15 +189,23 @@ pub fn draw_footer(mut v: web.View<web.NoMsg>) {
 }
 
 /// Wraps a `<main id="app-main">` content builder into a full `web.Document` for static SSG or full SSR.
-pub fn build_document(meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
+/// `origin` is the public address, such as `https://example.com`: link previews need absolute URLs.
+pub fn build_document(origin: str, meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
     let h = web.Head.new(meta.title)
     h.description = meta.description.clone()
-    h.canonical = meta.canonical_path.clone()
+    if meta.canonical_path != "" { h.canonical = "${origin}${meta.canonical_path}" }
     h.theme_color = "#006837"
     h.color_scheme = "light"
-    h.og.site_name = "McMaster-Blood Industrial Supply"
+    h.og.site_name = "McDonnell Industrial Supply"
     h.og.title = meta.title.clone()
     h.og.description = meta.description.clone()
+    h.og.image = "${origin}${meta.og_image}"
+    h.og.image_type = "image/png"
+    h.og.image_width = "${OG_WIDTH}"
+    h.og.image_height = "${OG_HEIGHT}"
+    h.og.image_alt = meta.title.clone()
+    h.twitter.card = "summary_large_image"
+    h.twitter.image = h.og.image.clone()
     h.stylesheet(meta.css_url)
     h.favicon_svg("/favicon.svg")
     if meta.js_url != "" {
@@ -872,7 +883,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                 v.class("pdp-left")
                 v.div { v =>
                     v.class("pdp-header")
-                    v.span { v => v.class("pdp-part-no"); v.text("McMaster-Blood Part # ${s.part_number}") }
+                    v.span { v => v.class("pdp-part-no"); v.text("McDonnell Part # ${s.part_number}") }
                     v.h1 { v => v.class("pdp-title"); v.text(s.title) }
                     v.div { v =>
                         v.class("pdp-meta-line")
@@ -1537,7 +1548,7 @@ pub fn draw_login_main(error_msg: str, prefill_email: str, mut v: web.View<web.N
         v.class("narrow-wrap")
         v.div { v =>
             v.class("auth-card")
-            v.h1 { v => v.class("page-title"); v.text("Sign In to McMaster-Blood") }
+            v.h1 { v => v.class("page-title"); v.text("Sign In to McDonnell") }
             v.p { v => v.class("page-lead"); v.text("Access your saved order history, company billing defaults, and synced cart across sessions.") }
             if error_msg != "" {
                 v.div { v =>
@@ -1580,7 +1591,7 @@ pub fn draw_login_main(error_msg: str, prefill_email: str, mut v: web.View<web.N
             }
             v.div { v =>
                 v.class("auth-footer")
-                v.span { v => v.text("New to McMaster-Blood? ") }
+                v.span { v => v.text("New to McDonnell? ") }
                 v.a("/register") { v => v.text("Create an engineering account") }
             }
         }
