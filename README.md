@@ -1,6 +1,6 @@
 # McDonnell
 
-> **Demo only, not a store.** Every product, price, warehouse and order is made up. Checkout charges nothing and ships nothing. This project is not affiliated with McMaster-Carr, whose name we can never quite remember. Don't enter real personal details.
+> **Demo only, not a store.** Every product, price, warehouse and order is made up. Checkout charges nothing and ships nothing. This project is not affiliated with McMaster-Carr, whose name we can never quite remember. We can't remember our own either: the logo says McDonnell, and the rest of the site guesses. Don't enter real personal details.
 
 An industrial parts catalog with 1,000,000 generated SKUs, written in [Blood](https://github.com/anomalyco/blood). It copies the dense layout of McMaster-Carr and the instant feel of [NextFaster](https://github.com/ethanniser/NextFaster). One native process renders the pages, searches the catalog and stores orders in an embedded database, on a server that should cost under $3 a month.
 

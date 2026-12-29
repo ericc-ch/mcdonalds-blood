@@ -131,7 +131,7 @@ priv fn render_card(idx: CatalogIndex, card: Card) -> str {
     out.push("<rect width=\"1200\" height=\"630\" fill=\"#ffffff\"/>")
     out.push("<rect x=\"672\" y=\"88\" width=\"528\" height=\"542\" fill=\"#eff4f1\"/>")
     out.push("<rect width=\"1200\" height=\"88\" fill=\"#006837\"/>")
-    push_line(mut out, "McDonnell", TEXT_X, 59.0, 42.0, true, "#ffffff")
+    push_line(mut out, "McSprocket", TEXT_X, 59.0, 42.0, true, "#ffffff")
     let tag = "Demo catalog, nothing is for sale"
     push_line(mut out, tag, 1136.0 - text_width(tag, false, 24.0), 53.0, 24.0, false, "#d5e8dc")
 

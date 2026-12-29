@@ -109,6 +109,7 @@ pub fn draw_header(meta: PageMeta, mut v: web.View<web.NoMsg>) {
             // Zone 1: Single-line brand wordmark
             v.a("/") { v =>
                 v.class("brand")
+                // Only the logo gets the name right. Everywhere else it is a different McSomething, on purpose.
                 v.text("McDonnell")
             }
             // Zone 2: Integrated search + clean single-line navigation links
@@ -186,7 +187,7 @@ pub fn draw_footer(mut v: web.View<web.NoMsg>) {
             v.class("site-footer__inner")
             v.div { v =>
                 v.class("site-footer__brand")
-                v.span { v => v.class("site-footer__title"); v.text("McDonnell Demo") }
+                v.span { v => v.class("site-footer__title"); v.text("McDougal Demo") }
                 v.span { v => v.class("site-footer__sep"); v.aria_hidden(); v.text("·") }
                 v.span { v => v.text("Fake storefront · Synthetic 1,000,000-SKU catalog · Not affiliated with McMaster-Carr") }
             }
@@ -209,7 +210,7 @@ pub fn build_document(site: Site, meta: PageMeta, draw_main: (mut web.View<web.N
     if meta.canonical_path != "" { h.canonical = "${site.origin}${meta.canonical_path}" }
     h.theme_color = "#006837"
     h.color_scheme = "light"
-    h.og.site_name = "McDonnell Industrial Supply"
+    h.og.site_name = "McMonster Industrial Supply"
     h.og.title = meta.title.clone()
     h.og.description = meta.description.clone()
     h.og.image = "${site.origin}${meta.og_image}"
@@ -894,7 +895,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                 v.class("pdp-left")
                 v.div { v =>
                     v.class("pdp-header")
-                    v.span { v => v.class("pdp-part-no"); v.text("McDonnell Part # ${s.part_number}") }
+                    v.span { v => v.class("pdp-part-no"); v.text("McWrench Part # ${s.part_number}") }
                     v.h1 { v => v.class("pdp-title"); v.text(s.title) }
                     v.div { v =>
                         v.class("pdp-meta-line")
@@ -1561,7 +1562,7 @@ pub fn draw_login_main(error_msg: str, prefill_email: str, mut v: web.View<web.N
         v.class("narrow-wrap")
         v.div { v =>
             v.class("auth-card")
-            v.h1 { v => v.class("page-title"); v.text("Sign In to McDonnell") }
+            v.h1 { v => v.class("page-title"); v.text("Sign In to McDoodle") }
             v.p { v => v.class("page-lead"); v.text("Access your saved order history, company billing defaults, and synced cart across sessions.") }
             if error_msg != "" {
                 v.div { v =>
@@ -1604,7 +1605,7 @@ pub fn draw_login_main(error_msg: str, prefill_email: str, mut v: web.View<web.N
             }
             v.div { v =>
                 v.class("auth-footer")
-                v.span { v => v.text("New to McDonnell? ") }
+                v.span { v => v.text("New to McMustard? ") }
                 v.a("/register") { v => v.text("Create an engineering account") }
             }
         }

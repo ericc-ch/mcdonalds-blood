@@ -233,7 +233,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     }
 
     let home_meta = catalog.PageMeta {
-        title: "McDonnell Industrial Supply — 1,000,000 In-Stock Engineering Parts",
+        title: "McBolton Industrial Supply — 1,000,000 In-Stock Engineering Parts",
         description: "Fast industrial hardware catalog.",
         canonical_path: "/",
     }
@@ -246,7 +246,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
             assets.insert("/c/${slug}", make_static_asset("text/html; charset=utf-8", "public, max-age=60", move bs, true))
         }
         let cat_meta = catalog.PageMeta {
-            title: "${cat.name} — McDonnell",
+            title: "${cat.name} — McDonnelly",
             description: cat.summary.clone(),
             canonical_path: "/c/${slug}",
         }
@@ -263,7 +263,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         fq.sub_slug = sub.slug.clone()
         let res = idx.filter_and_facet(fq)
         let meta = catalog.PageMeta {
-            title: "${sub.name} — ${cat.name} — McDonnell",
+            title: "${sub.name} — ${cat.name} — McWhatsit",
             description: sub.tagline.clone(),
             canonical_path: canon.clone(),
             og_image: "/og${canon}.png",
@@ -909,7 +909,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
 
     if route_id == ROUTE_HOME {
         let meta = catalog.PageMeta {
-            title: "McDonnell Industrial Supply — 1,000,000 In-Stock Engineering Parts",
+            title: "McFlange Industrial Supply — 1,000,000 In-Stock Engineering Parts",
             description: "Fast industrial hardware catalog.",
             canonical_path: "/",
             cart_count: cart_cnt,
@@ -925,7 +925,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         if h.idx.cat_by_slug.lookup_str(cat_slug) is .Some(cat_id) {
             let cat = h.idx.cats[cat_id.to_u64()]
             let meta = catalog.PageMeta {
-                title: "${cat.name} — McDonnell",
+                title: "${cat.name} — McMuffler",
                 description: cat.summary.clone(),
                 canonical_path: "/c/${cat.slug}",
                 og_image: "/og/c/${cat.slug}.png",
@@ -962,7 +962,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                         parsed_hint: "Live bsqlite SQL query over 1,000,000 indexed rows",
                     }
                     let meta = catalog.PageMeta {
-                        title: "${sub.name} — ${cat.name} — McDonnell",
+                        title: "${sub.name} — ${cat.name} — McDongle",
                         description: sub.tagline.clone(),
                         canonical_path: canon.clone(),
                         og_image: "/og${canon}.png",
@@ -983,7 +983,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
 
                 let res = h.idx.filter_and_facet(fq)
                 let meta = catalog.PageMeta {
-                    title: "${sub.name} — ${cat.name} — McDonnell",
+                    title: "${sub.name} — ${cat.name} — McGasket",
                     description: sub.tagline.clone(),
                     canonical_path: canon,
                     search_q: fq.q.clone(),
@@ -1003,7 +1003,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         }
         let fq = parse_filter_query(params, "", "")
         let res = h.idx.filter_and_facet(fq)
-        let title = if fq.q != "" { "Search: ${fq.q} — McDonnell" } else { "All Catalog Products — McDonnell" }
+        let title = if fq.q != "" { "Search: ${fq.q} — McSomething" } else { "All Catalog Products — McDimple" }
         let meta = catalog.PageMeta {
             title: title,
             description: "Unit-aware and part-number industrial search across 1,000,000 SKUs.",
@@ -1021,7 +1021,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             if load_live_sku_by_part(mut h.db, h.idx, part) is .Some((sku_i, s)) {
                 let related = h.idx.related_skus(sku_i)
                 let meta = catalog.PageMeta {
-                    title: "${s.part_number} — ${s.title} — McDonnell",
+                    title: "${s.part_number} — ${s.title} — McRatchet",
                     description: s.title.clone(),
                     canonical_path: "/p/${s.part_number}",
                 og_image: "/og/p/${s.part_number}.png",
@@ -1047,7 +1047,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             }
             let related = h.idx.related_skus(sku_i)
             let meta = catalog.PageMeta {
-                title: "${s.part_number} — ${s.title} — McDonnell",
+                title: "${s.part_number} — ${s.title} — McDowel",
                 description: s.title.clone(),
                 canonical_path: "/p/${s.part_number}",
                 og_image: "/og/p/${s.part_number}.png",
@@ -1090,7 +1090,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 password: "",
             }
             let meta = catalog.PageMeta {
-                title: "Create Account — McDonnell",
+                title: "Create Account — McSpanner",
                 description: "Register an engineering account.",
                 canonical_path: "/register",
                 active_nav: "account",
@@ -1105,7 +1105,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         }
         let empty_prefill = catalog.RegisterInput { email: "", name: "", company: "", password: "" }
         let meta = catalog.PageMeta {
-            title: "Create Account — McDonnell",
+            title: "Create Account — McMuddle",
             description: "Register an engineering account.",
             canonical_path: "/register",
             active_nav: "account",
@@ -1135,7 +1135,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 }
             }
             let meta = catalog.PageMeta {
-                title: "Sign In — McDonnell",
+                title: "Sign In — McWasher",
                 description: "Sign in to your engineering account.",
                 canonical_path: "/login",
                 active_nav: "account",
@@ -1149,7 +1149,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             return redirect_response("/account", out_cookies)
         }
         let meta = catalog.PageMeta {
-            title: "Sign In — McDonnell",
+            title: "Sign In — McThreadgill",
             description: "Sign in to your engineering account.",
             canonical_path: "/login",
             active_nav: "account",
@@ -1172,7 +1172,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             .Some(u) => {
                 let orders = list_orders(mut h.db, active_sid)
                 let meta = catalog.PageMeta {
-                    title: "${u.name} — Account — McDonnell",
+                    title: "${u.name} — Account — McForgot",
                     description: "Account profile, saved cart, and order history.",
                     canonical_path: "/account",
                     active_nav: "account",
@@ -1220,7 +1220,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 raw_input: bom,
             }
             let meta = catalog.PageMeta {
-                title: "Bulk Quick Order — McDonnell",
+                title: "Bulk Quick Order — McRivet",
                 description: "Import BOM or add part numbers in bulk.",
                 canonical_path: "/quick-order",
                 active_nav: "quick-order",
@@ -1233,7 +1233,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         if is_read {
             let prefill = form_str(params, "prefill")
             let meta = catalog.PageMeta {
-                title: "Bulk Quick Order — McDonnell",
+                title: "Bulk Quick Order — McHinge",
                 description: "Import BOM or add part numbers in bulk.",
                 canonical_path: "/quick-order",
                 active_nav: "quick-order",
@@ -1279,7 +1279,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     if route_id == ROUTE_CART {
         let lines = load_cart_lines(mut h.db, h.idx, active_sid)
         let meta = catalog.PageMeta {
-            title: "Current Order — McDonnell",
+            title: "Current Order — McCaster",
             description: "Persistent cart and mock checkout.",
             canonical_path: "/cart",
             active_nav: "cart",
@@ -1316,7 +1316,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         let code = extract_param(norm_bytes, spans[0u64])
         if load_order_for_session(mut h.db, code, active_sid) is .Some(ord) {
             let meta = catalog.PageMeta {
-                title: "Order ${ord.order_code} — McDonnell",
+                title: "Order ${ord.order_code} — McMinster",
                 description: "Order confirmation and packing slip.",
                 canonical_path: "/orders/${ord.order_code}",
                 active_nav: "orders",
@@ -1331,7 +1331,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     if route_id == ROUTE_ORDERS {
         let orders = list_orders(mut h.db, active_sid)
         let meta = catalog.PageMeta {
-            title: "Order History — McDonnell",
+            title: "Order History — McGrommet",
             description: "Orders stored in bsqlite.",
             canonical_path: "/orders",
             active_nav: "orders",
@@ -1345,7 +1345,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     // 404 Not Found
     let norm_path = std.text.from_utf8_lossy(norm_bytes)
     let nf_meta = catalog.PageMeta {
-        title: "Not Found — McDonnell",
+        title: "Not Found — McBushing",
         description: "Requested resource not found.",
         canonical_path: "",
         cart_count: cart_cnt,

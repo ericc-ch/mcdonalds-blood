@@ -30,7 +30,7 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
 
     // Static Home Page (/) — decoupled cached shell (cart/auth hydrated via /api/session)
     let home_meta = catalog.PageMeta {
-        title: "McDonnell Industrial Supply — 1,000,000 In-Stock Engineering Parts",
+        title: "McDuggan Industrial Supply — 1,000,000 In-Stock Engineering Parts",
         description: "Fast industrial hardware catalog built in Blood and blood-web with 1,000,000 parametric SKUs.",
         canonical_path: "/",
     }
@@ -41,7 +41,7 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
     for ci in 0u64..idx.cats.len() {
         let c = idx.cats[ci]
         let c_meta = catalog.PageMeta {
-            title: "${c.name} — McDonnell Industrial Supply",
+            title: "${c.name} — McGuffin Industrial Supply",
             description: c.summary.clone(),
             canonical_path: "/c/${c.slug}",
             og_image: "/og/c/${c.slug}.png",
@@ -52,7 +52,7 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
 
     // Static 404 page
     let nf_meta = catalog.PageMeta {
-        title: "Page Not Found — McDonnell Industrial Supply",
+        title: "Page Not Found — McMister Industrial Supply",
         description: "The requested catalog page or part number was not found.",
         canonical_path: "",
     }
