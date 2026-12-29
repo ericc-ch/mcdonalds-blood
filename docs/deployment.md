@@ -105,7 +105,9 @@ Tested on 29 December 2026 with [oha](https://github.com/hatoo/oha), on a deskto
 - With a full CPU, every completed request succeeded, 99% within 1 ms, and memory peaked at 140 MB.
 - With 1/16 of a CPU it is far too much: half of the requests took about 5 seconds or more and thousands failed. The server stayed up and recovered.
 
-The second case matters, because Fly cuts a shared CPU to 1/16 once its burst runs out. Expect about 300 uncached pages a second for long stretches, and probably fewer, since a Fly core is slower than the test PC's. Cloudflare answers repeat views of catalog pages, so they do not count. For a real spike, pay for a `performance-1x` machine that day.
+The second case matters, because Fly cuts a shared CPU to 1/16 once its burst runs out. Expect about 300 uncached pages a second for long stretches, and probably fewer, since a Fly core is slower than the test PC's. Cloudflare answers repeat views of catalog pages, so they do not count. Don't count on the burst either: a new machine starts with 5 seconds of it, and earns more only while it is awake and nearly idle.
+
+More shared CPUs do help, although the server handles one request at a time. [Fly pools their quota](https://docs.fly.io/machines/cpu-performance), so `shared-cpu-4x` can keep up four times as much on one busy thread. A `performance-1x` never slows down, and costs $33 a month, or about $1.10 for the day of a spike. Change `guest` in `alchemy.run.ts` and deploy.
 
 20 shoppers placing 400 orders at the same time produced exactly 400 orders and 400 packs sold.
 

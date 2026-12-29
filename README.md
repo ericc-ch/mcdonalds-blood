@@ -31,6 +31,8 @@ The browser tests in `e2e/app` start their own server with a fresh database, and
 
 To put it online, run `nix develop -c bun run deploy`. [docs/deployment.md](docs/deployment.md) explains the setup: Fly.io behind Cloudflare, managed with [Alchemy](https://alchemy.run), about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
 
+The live site runs on Fly's smallest machine: one shared CPU and 256 MB of memory, in Virginia. In a [load test](docs/deployment.md#load) with the server held to the same limits, it answered about 6,100 uncached requests a second with a full CPU, and about 310 with the 1/16 that Fly guarantees. Pages that Cloudflare has cached do not count.
+
 ## How it differs
 
 The feeling is borrowed, and so are some of the ways to get it. NextFaster also loads links before you click them and opens them when the mouse button goes down rather than up.
