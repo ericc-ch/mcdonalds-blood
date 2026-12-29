@@ -50,7 +50,9 @@ priv fn setup_and_load(mut db: bsqlite.Database) -> catalog.CatalogIndex needs {
 
     let _ = db.exec("CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL);")?
 
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS inventory_deltas (part_number TEXT NOT NULL, warehouse_code TEXT NOT NULL, sold_qty INTEGER NOT NULL, PRIMARY KEY (part_number, warehouse_code));")?
+    // Only sales made today (UTC) count against stock, so every hub restocks at midnight without a job
+    // that a suspended machine would miss.
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS daily_sales (part_number TEXT NOT NULL, warehouse_code TEXT NOT NULL, day INTEGER NOT NULL, sold_qty INTEGER NOT NULL, PRIMARY KEY (part_number, warehouse_code));")?
 
     let cats = catalog.build_categories()
     let subs = catalog.build_subcategories()
@@ -286,13 +288,13 @@ pub fn query_sub_page_sql(mut db: bsqlite.Database, sub_idx: u16, sort_mode: str
     (total, out)
 }
 
-/// Loads live sold pack decrements per regional hub `[IL, NJ, GA, OH, CA]` from `bsqlite`.
-pub fn load_warehouse_deltas(mut db: bsqlite.Database, part_number: str) -> Vec<i64> needs { std.sys.Fs, std.sys.Stdio } {
+/// Loads the packs sold today per regional hub `[IL, NJ, GA, OH, CA]` from `bsqlite`.
+pub fn load_warehouse_deltas(mut db: bsqlite.Database, part_number: str, today: i64) -> Vec<i64> needs { std.sys.Fs, std.sys.Stdio } {
     let deltas: Vec<i64> = [0i64, 0i64, 0i64, 0i64, 0i64]
     let rs = try {
         db.query_params(
-            "SELECT warehouse_code, sold_qty FROM inventory_deltas WHERE part_number = ?;",
-            [bsqlite.OwnedVal.text(part_number)],
+            "SELECT warehouse_code, sold_qty FROM daily_sales WHERE part_number = ? AND day = ?;",
+            [bsqlite.OwnedVal.text(part_number), bsqlite.OwnedVal.Int(today)],
         )?
     } catch {
         e => {
@@ -736,6 +738,7 @@ pub fn create_order(
     idx: catalog.CatalogIndex,
     sid: str,
     input: CheckoutInput,
+    today: i64,
 ) -> Option<catalog.OrderRecord> needs { std.sys.Fs, std.sys.Stdio } {
     let lines = load_cart_lines(mut db, idx, sid)
     if lines.is_empty() {
@@ -807,28 +810,21 @@ pub fn create_order(
 
             let _ = tx.exec_params("DELETE FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(sid)])?
 
-            // Atomically decrement live regional warehouse inventory in bsqlite for each ordered line
+            // Atomically decrement regional warehouse inventory for each ordered line. A row from an earlier day is replaced.
             let ship_zip = extract_zip_from_address(input.address)
             let primary_hub = catalog.primary_hub_for_zip(ship_zip)
             for i in 0u64..lines.len() {
                 let ln = lines[i]
                 let hub_code = catalog.warehouse_code(primary_hub)
                 let ex_inv = tx.query_params(
-                    "SELECT sold_qty FROM inventory_deltas WHERE part_number = ? AND warehouse_code = ?;",
-                    [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code)],
+                    "SELECT sold_qty FROM daily_sales WHERE part_number = ? AND warehouse_code = ? AND day = ?;",
+                    [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code), bsqlite.OwnedVal.Int(today)],
                 )?
-                if ex_inv.len() > 0u64 {
-                    let prev_sold = ex_inv.rows[0u64].vals[0u64].as_i64() ?? 0i64
-                    let _ = tx.exec_params(
-                        "UPDATE inventory_deltas SET sold_qty = ? WHERE part_number = ? AND warehouse_code = ?;",
-                        [bsqlite.OwnedVal.Int(prev_sold + ln.qty.to_i64()), bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code)],
-                    )?
-                } else {
-                    let _ = tx.exec_params(
-                        "INSERT INTO inventory_deltas (part_number, warehouse_code, sold_qty) VALUES (?, ?, ?);",
-                        [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code), bsqlite.OwnedVal.Int(ln.qty.to_i64())],
-                    )?
-                }
+                let sold_today = if ex_inv.len() > 0u64 { ex_inv.rows[0u64].vals[0u64].as_i64() ?? 0i64 } else { 0i64 }
+                let _ = tx.exec_params(
+                    "INSERT OR REPLACE INTO daily_sales (part_number, warehouse_code, day, sold_qty) VALUES (?, ?, ?, ?);",
+                    [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code), bsqlite.OwnedVal.Int(today), bsqlite.OwnedVal.Int(sold_today + ln.qty.to_i64())],
+                )?
             }
 
             catalog.OrderRecord {

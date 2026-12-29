@@ -51,6 +51,8 @@ struct RequestContext {
     accepts_gzip: bool
     no_cache: bool
     client_ip: str
+    /// Days since 1970 in UTC.
+    today: i64
 }
 
 @derive(std.Json)
@@ -719,7 +721,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             let s = h.idx.get_sku(sku_i)
             let params: Vec<(str, str)> = if ctx.query != "" { http.Form.parse(ctx.query) } else { [] }
             let raw_zip = form_str(params, "zip")
-            let deltas = load_warehouse_deltas(mut h.db, s.part_number)
+            let deltas = load_warehouse_deltas(mut h.db, s.part_number, ctx.today)
             let est = catalog.build_stock_estimate(s.id, s.part_number, s.in_stock, deltas, raw_zip)
             let dur = (std.perf.now_ns() - t0) / 1000u64
             return http.Response.json(200u16, est)
@@ -1301,7 +1303,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             shipping_method: if raw_ship != "" { raw_ship } else { "Same-Day Ground" },
             payment_method: if raw_pay != "" { raw_pay } else { "Net 30 Purchase Order" },
         }
-        if create_order(mut h.db, h.idx, active_sid, input) is .Some(ord) {
+        if create_order(mut h.db, h.idx, active_sid, input, ctx.today) is .Some(ord) {
             set_cached_cart_count(mut h, active_sid, 0u32)
             return redirect_response("/orders/${ord.order_code}", out_cookies)
         }
@@ -1366,7 +1368,7 @@ priv fn close_catalog_mutex(move m: std.sync.Mutex<CatalogServer>) needs { std.s
     bsqlite.Database.close(move srv.db)
 }
 
-layer CatalogConn(move state: std.sync.Mutex<CatalogServer>, origin_key: str): http.ConnHandler needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+layer CatalogConn(move state: std.sync.Mutex<CatalogServer>, origin_key: str): http.ConnHandler needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
     defer close_catalog_mutex(move state)
 
     fn check_head(_head: http.RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool {
@@ -1410,6 +1412,7 @@ layer CatalogConn(move state: std.sync.Mutex<CatalogServer>, origin_key: str): h
             accepts_gzip: std.text.contains(ae, "gzip"),
             no_cache: http.header_str_opt(req, rx, "X-No-Cache").is_some(),
             client_ip: http.header_str_opt(req, rx, "CF-Connecting-IP") ?? "",
+            today: std.time.wall_ns() / (86400i64 * 1000000000i64),
         }
 
         let resp = state.with { mut h =>

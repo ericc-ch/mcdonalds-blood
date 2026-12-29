@@ -43,6 +43,8 @@ Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > 
 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 
+A deploy can end with `NotFound: machine not found` although the new machine runs. Check the site, then run the deploy again so that Alchemy records the result.
+
 The volume keeps its database, so changes to the catalog generator do not reach a deployed site. To start again with the catalog from the new image, which **deletes all accounts, carts and orders**, install `flyctl` and run:
 
 ```sh
@@ -81,6 +83,31 @@ These numbers are calculated from the price list, not taken from a bill.
 
 - **Oracle Always Free** costs $0, but Oracle may reclaim instances that stay under 20% CPU for a week, which describes this server. You also maintain the machine yourself.
 - **Cloudflare Workers** cannot run a native binary with a local database file.
+
+## Load
+
+Tested on 29 December 2026 with [oha](https://github.com/hatoo/oha), on a desktop PC, with the server limited to 1 CPU and 256 MB like the Fly machine. The parts were picked at random from the whole catalog, and Cloudflare was not involved.
+
+| Requests | Per second | Slowest 1% |
+| --- | ---: | ---: |
+| Home page | 75,568 | 2 ms |
+| Stock lookups | 35,991 | 5 ms |
+| Random product pages | 7,300 | 26 ms |
+| Random searches | 1,545 | 97 ms |
+| Add to cart, a new guest each time | 7,174 | 13 ms |
+| Mix: 67% products, 17% stock, 8% home and category, 8% search | 6,114 | 26 ms |
+| Same mix with 1/16 of a CPU | 310 | 1,069 ms |
+
+**10,000 users**, as 10,000 open connections that together load 1,000 pages a second (one page each per 10 seconds):
+
+- With a full CPU, every completed request succeeded, 99% within 1 ms, and memory peaked at 140 MB.
+- With 1/16 of a CPU it is far too much: half of the requests took about 5 seconds or more and thousands failed. The server stayed up and recovered.
+
+The second case matters, because Fly cuts a shared CPU to 1/16 once its burst runs out. Expect about 300 uncached pages a second for long stretches, and probably fewer, since a Fly core is slower than the test PC's. Cloudflare answers repeat views of catalog pages, so they do not count. For a real spike, pay for a `performance-1x` machine that day.
+
+20 shoppers placing 400 orders at the same time produced exactly 400 orders and 400 packs sold.
+
+Not tested: the live site under load.
 
 ## Known gaps
 

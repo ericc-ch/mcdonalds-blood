@@ -1,5 +1,5 @@
 /// Multi-warehouse regional inventory model & US ZIP-code delivery ETA router (5 hubs: IL, NJ, GA, OH, CA).
-/// Combines deterministic per-SKU baseline stock with real live `bsqlite` order decrements (`inventory_deltas`).
+/// Combines deterministic per-SKU baseline stock with today's `bsqlite` orders (`daily_sales`).
 namespace catalog
 
 pub const NUM_WAREHOUSES: u64 = 5u64
@@ -141,7 +141,7 @@ priv fn eta_for_hub(zip5: str, primary_hub: u64, hub_idx: u64, qty: u32) -> str 
     }
 }
 
-/// Builds a live 5-warehouse availability & ZIP delivery estimate from baseline stock + live bsqlite decrements.
+/// Builds a live 5-warehouse availability & ZIP delivery estimate from baseline stock minus today's sales.
 pub fn build_stock_estimate(
     sku_id: u32,
     part_number: str,

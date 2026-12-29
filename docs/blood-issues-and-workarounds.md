@@ -34,7 +34,11 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 
 ### 2.2 Multi-Facet Query Speed Across 1,000,000 Rows
 - **What happened**: Running dynamic `GROUP BY` facet counts across 1M rows directly on disk for every keystroke/filter click takes tens to hundreds of milliseconds.
-- **Workaround**: Kept `bsqlite` as the durable source of truth on disk (`skus`, `users`, `sessions`, `cart_items`, `orders`, `order_items`, `inventory_deltas`) while loading a compact Structure-of-Arrays (SoA) integer/bitmask filter index into RAM (about 82 MB for the whole process) on startup. A `?mode=db` mode still queries `bsqlite` directly for apples-to-apples benchmarking.
+- **Workaround**: Kept `bsqlite` as the durable source of truth on disk (`skus`, `users`, `sessions`, `cart_items`, `orders`, `order_items`, `daily_sales`) while loading a compact Structure-of-Arrays (SoA) integer/bitmask filter index into RAM (about 82 MB for the whole process) on startup. A `?mode=db` mode still queries `bsqlite` directly for apples-to-apples benchmarking.
+
+### 2.3 `date('now')` is a fixed date
+- **What happened**: `date('now')` returned 15 December on 29 December. Until the program calls `Database.set_clock_wall_ns`, bsqlite uses a built-in constant as the current time, without any warning.
+- **Workaround**: the server reads the system clock with `std.time.wall_ns()` and passes the day to the queries that need it.
 
 ---
 

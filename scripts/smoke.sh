@@ -53,6 +53,11 @@ status -c "$T/user" -b "$T/user" -d 'part=91251A101&qty=12' "$B/cart/add" >/dev/
 order="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$T/user" -b "$T/user" -d 'customer_name=Smoke&address=1+Test+St,+Chicago,+IL+60601' "$B/checkout")"
 check 'owner sees the order' 200 "$(status -b "$T/user" "$order")"
 check 'nobody else does' 404 "$(status "$order")"
+stock() { curl -s "$B/api/stock/91251A102" | sed 's/.*"total_packs":\([0-9]*\).*/\1/'; }
+before="$(stock)"
+status -c "$T/guest2" -b "$T/guest2" -d 'part=91251A102&qty=1' "$B/cart/add" >/dev/null
+status -c "$T/guest2" -b "$T/guest2" -d 'customer_name=Smoke&address=1+Test+St,+Chicago,+IL+60601' "$B/checkout" >/dev/null
+check 'an order lowers the stock' "$((before - 1))" "$(stock)"
 leaks=0
 for id in 1 2 3 4 5 6 7 8 9 10; do
   [ "$(status -H "Cookie: mc_sid=u_$id" "$order")" = 404 ] || leaks=$((leaks + 1))
