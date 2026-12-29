@@ -14,8 +14,8 @@ WORKDIR /src
 COPY . .
 # Public address for the sitemap, canonical links and link previews. Keep it equal to HOST in alchemy.run.ts.
 ARG SITE_ORIGIN=https://mcmaster.ericc.ch
-# The compiler is silent for minutes on Fly's builder, and Alchemy cancels a build that prints nothing for two.
-RUN while sleep 30; do echo "still building"; done & \
+# The cache mount keeps compiled code between builds on the same computer.
+RUN --mount=type=cache,target=/root/.cache/blood \
     SITE_ORIGIN="$SITE_ORIGIN" sh scripts/build.sh
 
 # Seed here rather than on first boot: a small Fly machine gets 5 s of CPU burst and is then throttled

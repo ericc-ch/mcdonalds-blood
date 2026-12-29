@@ -13,7 +13,7 @@ visitor -> Cloudflare (TLS, CDN cache, adds the origin key) -> Fly machine (shar
 
 ## Deploy
 
-You need a Fly.io account with a payment method or credit, and access to the `ericc.ch` zone on Cloudflare. Fly builds the image from the `Dockerfile`, but Alchemy starts that build through the Docker client and its `buildx` plugin. The Nix dev shell has both. No Docker daemon is needed, and Podman does not work here.
+You need a Fly.io account with a payment method or credit, and access to the `ericc.ch` zone on Cloudflare. The image is built on your computer and pushed to Fly, so you also need Docker, or Podman with its `docker` command. The first build downloads about 110 MB of compiler packages.
 
 ```sh
 nix develop
@@ -43,7 +43,7 @@ Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > 
 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 
-A deploy can end with `NotFound: machine not found` although the new machine runs. Check the site, then run the deploy again so that Alchemy records the result.
+A deploy can end with `NotFound: machine not found` although the new machine runs. Check the site, then run the deploy again so that Alchemy records the result. The image is already built, so that is quick.
 
 The volume keeps its database, so changes to the catalog generator do not reach a deployed site. To start again with the catalog from the new image, which **deletes all accounts, carts and orders**, install `flyctl` and run:
 

@@ -112,9 +112,9 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: on the live site, stylesheets, scripts and images failed with `431 Request Header Fields Too Large`, while the same requests worked with `curl` and on localhost. A browser sends up to 20 headers, and Cloudflare and Fly add about a dozen.
 - **Workaround**: `serve_loop` sets `max_headers` to 100. The smoke test sends 60 headers.
 
-### 4.6 The compiler prints nothing while it works
-- **What happened**: compiling the server takes over two minutes on Fly's builder. Alchemy cancels a build that prints nothing for two minutes, so it stopped builds that were working.
-- **Workaround**: the `Dockerfile` prints a line every 30 seconds during that step.
+### 4.6 Fly's remote builders are unreliable for this project
+- **What happened**: compiling the server prints nothing for over two minutes there, and Alchemy cancels a build that is silent for two. Other builds hung before the first step or were interrupted.
+- **Workaround**: `alchemy.run.ts` sets `build: { remote: false }`, so the image is built on the computer that deploys.
 
 ### 4.7 Capability grants belong to the workspace
 - **What happened**: `http` and `tls` need grants for the packages they depend on, and those are only read from `workspace.blood`.

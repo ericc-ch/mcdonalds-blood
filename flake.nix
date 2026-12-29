@@ -17,8 +17,6 @@
           bloodbend.packages.${system}.blood
           pkgs.lld
           pkgs.bun
-          # Fly builds the image, but Alchemy drives that build through buildx. No Docker daemon needed.
-          pkgs.docker-client
         ];
       };
     };

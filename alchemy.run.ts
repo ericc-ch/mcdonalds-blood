@@ -41,6 +41,8 @@ export default Alchemy.Stack(
     const server = yield* Fly.Service("Server", {
       app,
       context: ".",
+      // Fly's remote builders are slow and drop builds. Building here also keeps the layers and compile cache.
+      build: { remote: false },
       region: "iad",
       guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
       port: PORT,
