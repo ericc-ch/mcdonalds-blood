@@ -99,7 +99,7 @@ The server, the pages, the database and both 3D modules are written in Blood. Th
 | `alchemy.run.ts` | The whole deployment |
 | `vendor` | [blood-web](https://github.com/anomalyco/blood-web), unmodified |
 
-[docs/blood-issues-and-workarounds.md](docs/blood-issues-and-workarounds.md) lists the problems we hit in Blood, blood-web and bsqlite.
+[docs/blood-issues-and-workarounds.md](docs/blood-issues-and-workarounds.md) lists the problems we hit in Blood, blood-web and bsqlite. [docs/blood-web-issues.md](docs/blood-web-issues.md) has the ones worth filing on blood-web, each with a minimal example and its cause.
 
 ## Measurements
 
