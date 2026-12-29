@@ -208,7 +208,7 @@ pub fn build_document(site: Site, meta: PageMeta, draw_main: (mut web.View<web.N
     let h = web.Head.new(meta.title)
     h.description = meta.description.clone()
     if meta.canonical_path != "" { h.canonical = "${site.origin}${meta.canonical_path}" }
-    h.theme_color = "#006837"
+    h.theme_color = "#336633"
     h.color_scheme = "light"
     h.og.site_name = "McMonster Industrial Supply"
     h.og.title = meta.title.clone()
@@ -220,6 +220,7 @@ pub fn build_document(site: Site, meta: PageMeta, draw_main: (mut web.View<web.N
     h.og.image_alt = meta.title.clone()
     h.twitter.card = "summary_large_image"
     h.twitter.image = h.og.image.clone()
+    h.preload_font("/fonts/jost-condensed.woff2")
     h.stylesheet("/catalog.css?v=${site.version}")
     h.favicon_svg("/favicon.svg")
     h.module_script("/nav.js?v=${site.version}")

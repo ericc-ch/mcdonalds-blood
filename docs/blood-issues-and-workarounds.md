@@ -87,7 +87,7 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 
 ### 3.10 The `svg` package draws no text
 - **What happened**: `svg.render` ignores `<text>`, and link previews need PNG images with a title on them.
-- **Workaround**: `scripts/gen_glyphs.py` turns a font into outlines once, and `blood/catalog/og.blood` draws text as paths. `image.png_encode` does the rest.
+- **Workaround**: `scripts/gen_glyphs.py` turns a font into outlines once, and `blood/lettering` draws text as paths. `image.png_encode` does the rest.
 
 ### 3.11 A new dependency needs `blood pkg lock`
 - **What happened**: after adding a `Dep`, both `blood pkg fetch` and `blood check` stop with `the dep has no locked entry`.

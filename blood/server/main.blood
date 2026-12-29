@@ -165,6 +165,7 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/robots.txt", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/sitemap.xml", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/img/{name}", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/fonts/{name}", ROUTE_STATIC)?
     let router = b.compile()?
     (router, ids)
 }
@@ -301,6 +302,9 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     // Single cached 48-tile hardware raster sprite sheet (eliminates 48 image waterfalls!)
     if load_file_bytes("${site_dir}/img/hardware-sprite.png") is .Some(bs) {
         assets.insert("/img/hardware-sprite.png", make_static_asset("image/png", IMMUTABLE_CACHE_CONTROL, move bs, false))
+    }
+    if load_file_bytes("${site_dir}/fonts/jost-condensed.woff2") is .Some(bs) {
+        assets.insert("/fonts/jost-condensed.woff2", make_static_asset("font/woff2", IMMUTABLE_CACHE_CONTROL, move bs, false))
     }
     let imgs: Vec<str> = ["fasteners.jpg", "raw-metals.jpg", "pipe-fittings.jpg", "bearings-gears.jpg"]
     for i in 0u64..imgs.len() {

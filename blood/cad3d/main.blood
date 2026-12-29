@@ -246,7 +246,7 @@ priv fn render(mut s: State) -> Vec<u8> {
         g.create_program(PROGRAM, VERT_GLSL, FRAG_GLSL)
         s.program_ready = true
     }
-    g.clear_color(0.937f32, 0.957f32, 0.945f32, 1.0f32)
+    g.clear_color(0.969f32, 0.969f32, 0.969f32, 1.0f32)
     g.set_blend(web.GPU_BLEND_NONE)
     g.use_program(PROGRAM)
     set_vec3(mut g, "u_right", s.camera.right)

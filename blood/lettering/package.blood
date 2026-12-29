@@ -1,0 +1,7 @@
+/// Text as SVG outlines, for pictures drawn by Blood's SVG renderer, which has no fonts.
+Package {
+    name: "lettering"
+    src: "."
+    caps: []
+    test_caps: []
+}

@@ -33,7 +33,7 @@ test("pages load completely from the server, not the cache", async ({ page, base
   await page.goto("/cart");
   await expect(page.getByRole("heading", { name: "Your order is empty" })).toBeVisible();
   const font = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
-  expect(font, "the stylesheet applies").toContain("IBM Plex Sans");
+  expect(font, "the stylesheet applies").toContain("Helvetica Neue");
   expect(failures).toEqual([]);
 });
 

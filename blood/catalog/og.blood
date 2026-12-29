@@ -18,56 +18,6 @@ struct Card {
     model: Sku
 }
 
-/// Index into the glyph tables. Anything the tables lack is drawn as a space.
-priv fn glyph_index(cp: u32) -> u64 {
-    if cp >= 32u32 && cp <= 126u32 {
-        (cp - 32u32).to_u64()
-    } else if cp == 0xb0u32 {
-        95u64
-    } else if cp == 0x2013u32 {
-        96u64
-    } else {
-        0u64
-    }
-}
-
-priv fn glyphs_of(text: str) -> Vec<u64> {
-    let out: Vec<u64> = []
-    let at: u64 = 0u64
-    while at < text.len() {
-        let ch = std.text.decode_char(text, at)
-        out.push(glyph_index(ch.c))
-        at = at + ch.len
-    }
-    out
-}
-
-priv fn advance(glyph: u64, bold: bool) -> u64 {
-    (if bold { BOLD_ADVANCE[glyph] } else { REGULAR_ADVANCE[glyph] }).to_u64()
-}
-
-priv fn text_width(text: str, bold: bool, size: f64) -> f64 {
-    let glyphs = glyphs_of(text)
-    let units: u64 = 0u64
-    for i in 0u64..glyphs.len() { units = units + advance(glyphs[i], bold) }
-    units.to_f64() * size / 1000.0
-}
-
-/// Draws one line with its baseline at `y`.
-priv fn push_line(mut out: str, text: str, x: f64, y: f64, size: f64, bold: bool, color: str) {
-    let scale = size / 1000.0
-    out.push("<g fill=\"${color}\" transform=\"translate(${x} ${y}) scale(${scale} -${scale})\">")
-    let glyphs = glyphs_of(text)
-    let pen: u64 = 0u64
-    for i in 0u64..glyphs.len() {
-        let g = glyphs[i]
-        let outline = if bold { BOLD_OUTLINE[g] } else { REGULAR_OUTLINE[g] }
-        if outline != "" { out.push("<path transform=\"translate(${pen} 0)\" d=\"${outline}\"/>") }
-        pen = pen + advance(g, bold)
-    }
-    out.push("</g>")
-}
-
 /// Breaks `text` at spaces into at most `max_lines` lines, ending with dots if some of it is left over.
 priv fn wrap(text: str, bold: bool, size: f64, max_lines: u64) -> Vec<str> {
     let words = std.text.split_whitespace(text)
@@ -75,7 +25,7 @@ priv fn wrap(text: str, bold: bool, size: f64, max_lines: u64) -> Vec<str> {
     let line = ""
     for i in 0u64..words.len() {
         let longer = if line == "" { words[i].clone() } else { "${line} ${words[i]}" }
-        if line == "" || text_width(longer, bold, size) <= TEXT_WIDTH {
+        if line == "" || lettering.text_width(longer, bold, size) <= TEXT_WIDTH {
             line = longer
         } else if lines.len() + 1u64 == max_lines {
             lines.push("${line}...")
@@ -129,27 +79,27 @@ priv fn push_model(mut out: str, s: Sku, sub: Subcategory, cx: f64, cy: f64, rad
 priv fn render_card(idx: CatalogIndex, card: Card) -> str {
     let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${OG_WIDTH}\" height=\"${OG_HEIGHT}\" viewBox=\"0 0 ${OG_WIDTH} ${OG_HEIGHT}\">"
     out.push("<rect width=\"1200\" height=\"630\" fill=\"#ffffff\"/>")
-    out.push("<rect x=\"672\" y=\"88\" width=\"528\" height=\"542\" fill=\"#eff4f1\"/>")
-    out.push("<rect width=\"1200\" height=\"88\" fill=\"#006837\"/>")
-    push_line(mut out, "McSprocket", TEXT_X, 59.0, 42.0, true, "#ffffff")
+    out.push("<rect x=\"672\" y=\"88\" width=\"528\" height=\"542\" fill=\"#f7f7f7\"/>")
+    out.push("<rect width=\"1200\" height=\"88\" fill=\"#336633\"/>")
+    lettering.push_line(mut out, "McSprocket", TEXT_X, 59.0, 42.0, true, "#ffffff")
     let tag = "Demo catalog, nothing is for sale"
-    push_line(mut out, tag, 1136.0 - text_width(tag, false, 24.0), 53.0, 24.0, false, "#d5e8dc")
+    lettering.push_line(mut out, tag, 1136.0 - lettering.text_width(tag, false, 24.0), 53.0, 24.0, false, "#fed700")
 
     let y = 158.0
-    push_line(mut out, card.kicker, TEXT_X, y, 28.0, false, "#526055")
+    lettering.push_line(mut out, card.kicker, TEXT_X, y, 28.0, false, "#666666")
     let title = wrap(card.title, true, 54.0, 4u64)
     y = y + 6.0
     for i in 0u64..title.len() {
         y = y + 60.0
-        push_line(mut out, title[i], TEXT_X, y, 54.0, true, "#1b241d")
+        lettering.push_line(mut out, title[i], TEXT_X, y, 54.0, true, "#333333")
     }
     let detail = wrap(card.detail, false, 28.0, 3u64)
     y = y + 18.0
     for i in 0u64..detail.len() {
         y = y + 36.0
-        push_line(mut out, detail[i], TEXT_X, y, 28.0, false, "#3a453d")
+        lettering.push_line(mut out, detail[i], TEXT_X, y, 28.0, false, "#333333")
     }
-    push_line(mut out, card.footer, TEXT_X, 586.0, 40.0, true, "#006837")
+    lettering.push_line(mut out, card.footer, TEXT_X, 586.0, 40.0, true, "#336633")
     push_model(mut out, card.model, idx.subs[card.model.sub_idx.to_u64()], 936.0, 359.0, 232.0)
     out.push("</svg>")
     out

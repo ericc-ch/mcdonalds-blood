@@ -31,7 +31,7 @@
   background: var(--yellow);
   color: #1c1a17;
   box-shadow: 0 5px 14px #0004, inset 0 -3px 0 #e0a80f;
-  font: 700 clamp(1.25rem, 5vw, 2.1rem) / 1.2 'Archivo', sans-serif;
+  font: 700 clamp(1.25rem, 5vw, 2.1rem) / 1.2 var(--font-sans);
   letter-spacing: 0.14em;
   text-align: center;
   white-space: nowrap;
@@ -98,7 +98,7 @@
 .kiosk__menu { overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px; }
 .kiosk__menu section { scroll-margin-top: 12px; }
 .kiosk__menu section + section { margin-top: 24px; }
-.kiosk__title { margin: 0 0 11px; font: 700 1.38em / 1.2 'Archivo', sans-serif; }
+.kiosk__title { margin: 0 0 11px; font: 700 1.38em / 1.2 var(--font-sans); }
 .kiosk__legal { margin: 26px 0 0; color: #6b6b6b; font-size: 0.75em; }
 
 .kiosk-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
@@ -154,13 +154,13 @@
 .kiosk__bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px #0000000f; }
 .kiosk__bag { position: relative; }
 .kiosk__bag .kiosk-art { width: 42px; height: 36px; }
-.kiosk__bag > span { position: absolute; top: -4px; right: -3px; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px / 19px 'IBM Plex Sans', sans-serif; text-align: center; }
+.kiosk__bag > span { position: absolute; top: -4px; right: -3px; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px / 19px var(--font-sans); text-align: center; }
 .kiosk__bag-label { flex: 1; font-weight: 700; }
 
 .kiosk-upsell { width: min(88%, 340px); padding: 20px; border: 0; border-radius: 12px; text-align: center; box-shadow: 0 20px 60px #0008; }
 .kiosk-upsell::backdrop { background: #0008; }
 .kiosk-upsell .kiosk-art { width: 130px; height: 100px; margin: auto; }
-.kiosk-upsell h2 { margin: 8px 0 2px; font: 700 1.4rem / 1.2 'Archivo', sans-serif; }
+.kiosk-upsell h2 { margin: 8px 0 2px; font: 700 1.4rem / 1.2 var(--font-sans); }
 .kiosk-upsell p { margin: 0 0 14px; color: #6b6b6b; }
 .kiosk-upsell__choices { display: flex; flex-direction: column; gap: 8px; }
 .kiosk-upsell .kiosk-btn { width: 100%; }
