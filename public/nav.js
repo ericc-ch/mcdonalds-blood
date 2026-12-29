@@ -263,7 +263,10 @@
     }
     const swap = () => {
       swapMain(next, preserveRail);
-      if (kioskOf(next)) showGuess(0); // the header is out of sight, and starts over on the way back
+      if (kioskOf(next)) { // the header is out of sight, and starts over on the way back
+        showGuess(0);
+        remark.textContent = '';
+      }
       if (push) history.pushState({ y: 0 }, '', href);
       if (!preserveRail) {
         window.scrollTo(0, scrollY);
@@ -280,31 +283,66 @@
 
   // The logo is not sure of its own name. Every click is another guess, a little warmer than the last, and left
   // alone it cools off again. The right one opens the kiosk.
-  const GUESSES = ['McDonnell', 'McDougal', 'McWrench', 'McMustard', 'McPickle', 'McHungry', 'McDonut', 'McDonal', 'McDonald’s'];
+  const GUESSES = ['McDonnell', 'McDougal', 'McPickle', 'McHungry', 'McDonal', 'McDonald’s'];
+  const REMARKS = ['', '', 'Not quite…', 'Warmer…', 'So close…', 'That’s it!'];
   const RIGHT = GUESSES.length - 1;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const brand = document.querySelector('.brand');
+  const remark = document.createElement('p');
+  remark.className = 'brand-remark';
+  remark.setAttribute('role', 'status');
+  brand.after(remark);
   let guess = 0;
   let coolTimer = null;
+
+  // The name breaks up as if other universes got in: colors printed off register, slices out of line, someone else's
+  // lettering. `names` has one for each frame. There are 12 a second, as in a film drawn on twos.
+  const LOOKS = ['split', 'noir', 'split', 'pop', 'split', 'punk', 'neon'];
+  let glitchTimer = null;
+  const stopGlitch = () => {
+    clearTimeout(glitchTimer);
+    brand.classList.remove('is-glitching');
+    brand.querySelector('.brand__glitch')?.remove();
+  };
+  const glitch = (names, strength) => {
+    stopGlitch();
+    if (calm.matches) return;
+    const layer = document.createElement('span');
+    layer.className = 'brand__glitch';
+    layer.setAttribute('aria-hidden', 'true');
+    const slices = [0, 1, 2].map(() => layer.appendChild(document.createElement('span')));
+    brand.append(layer);
+    brand.classList.add('is-glitching');
+    const off = (most) => (Math.random() * 2 - 1) * most * strength;
+    let look = Math.floor(Math.random() * LOOKS.length);
+    const frame = (i) => {
+      if (i === names.length) return stopGlitch();
+      look = (look + 1) % LOOKS.length;
+      layer.dataset.look = LOOKS[look];
+      layer.style.transform = `translate(${off(4)}px, ${off(3)}px) skewX(${off(9)}deg) scale(${1 + Math.abs(off(0.12))})`;
+      const cuts = [-40, 20 + Math.random() * 25, 55 + Math.random() * 25, 140];
+      slices.forEach((slice, k) => {
+        slice.textContent = slice.dataset.text = names[i];
+        slice.style.clipPath = `inset(${cuts[k]}% -60% ${100 - cuts[k + 1]}% -60%)`;
+        slice.style.setProperty('--shift', off(k === 1 ? 9 : 3) + 'px');
+        slice.style.setProperty('--split', 1.5 + Math.abs(off(4)) + 'px');
+      });
+      glitchTimer = setTimeout(frame, 1000 / 12, i + 1);
+    };
+    frame(0);
+  };
+
   const showGuess = (n) => {
+    const before = GUESSES[guess];
     guess = n;
+    stopGlitch();
     brand.closest('.topbar').style.setProperty('--heat', n / RIGHT);
     brand.setAttribute('aria-label', GUESSES[n]);
-    const letters = [...GUESSES[n]].map((letter) => {
-      const el = document.createElement('span');
-      el.className = 'brand__letter';
-      el.textContent = letter;
-      return el;
-    });
-    brand.replaceChildren(...letters);
-    if (calm.matches) return;
-    letters.forEach((el, i) => {
-      if (i > 1) el.animate({ transform: ['translateY(-60%) rotate(-12deg)', 'none'], opacity: [0, 1] },
-        { duration: 260, delay: i * 18, easing: 'cubic-bezier(0.2, 1.6, 0.4, 1)', fill: 'backwards' });
-    });
-    brand.animate({ transform: ['none', `rotate(${-n * 0.5}deg) scale(${1 + n * 0.02})`, `rotate(${n * 0.4}deg)`, 'none'] }, 320);
+    brand.textContent = GUESSES[n];
+    glitch([before, GUESSES[n], GUESSES[n], GUESSES[n]], 0.6 + n * 0.15);
   };
   const coolOff = () => {
+    remark.textContent = '';
     showGuess(guess - 1);
     if (guess > 0) coolTimer = setTimeout(coolOff, 450);
   };
@@ -312,15 +350,31 @@
     if (guess === RIGHT) return; // on its way
     clearTimeout(coolTimer);
     showGuess(guess + 1);
+    remark.textContent = REMARKS[guess];
     if (location.pathname !== '/') navigate('/');
     else window.scrollTo(0, 0);
-    if (guess === RIGHT - 2) {
+    if (guess === 2) {
       prefetch('/kiosk');
       if (canShowRoom()) loadRoomRuntime().catch(() => {});
     }
     if (guess === RIGHT) setTimeout(() => navigate('/kiosk'), 750);
-    else coolTimer = setTimeout(coolOff, 2500);
+    else coolTimer = setTimeout(coolOff, 5000);
   };
+
+  // Once per visit the logo slips up all by itself, to show that there is something about it.
+  const SLIPPED = 'logo-slipped';
+  const slipUp = () => {
+    if (guess > 0 || document.querySelector('.kiosk')) return;
+    sessionStorage.setItem(SLIPPED, '1');
+    glitch(['McDonnell', 'McDonnell', 'McWrench', 'McDonnell', 'McDonut', 'McDonut', 'McMustard', 'McDonut', 'McDonut', 'McDonut',
+      'McDonut', 'McDonnell', 'McPickle', 'McDonut', 'McDonnell', 'McDonnell'], 1);
+  };
+  const slipUpSoon = () => {
+    if (calm.matches || sessionStorage.getItem(SLIPPED)) return;
+    if (document.hidden) return document.addEventListener('visibilitychange', slipUpSoon, { once: true });
+    setTimeout(() => (document.hidden ? slipUpSoon() : slipUp()), 3000);
+  };
+
   const follow = (a) => {
     if (a === brand) tapLogo();
     else navigate(a.href, { preserveRail: a.hasAttribute('data-preserve-rail') });
@@ -675,4 +729,5 @@
   hydrateWarehouseStock();
   prefetchModel();
   mountRoom();
+  slipUpSoon();
 })();

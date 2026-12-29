@@ -113,6 +113,6 @@ These are for spotting our own regressions, not for comparing with other sites. 
 | Subcategory page 50 from the database (`?mode=db`) | 24 ms |
 | Memory in use, and peak during the smoke test, in a 256 MB container | 82 MB, 99 MB |
 | Database file | 75 MB |
-| JavaScript on every page, gzipped | 8.0 KB |
+| JavaScript on every page, gzipped | 8.5 KB |
 | 3D viewer, only when opened, gzipped | 103 KB |
 | Easter egg, only when found, gzipped | 1.2 MB |

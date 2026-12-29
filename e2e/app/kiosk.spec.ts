@@ -5,6 +5,10 @@ const logo = (page: Page) => page.locator(".brand");
 // The 3D restaurant around it has its own tests, in restaurant.spec.ts.
 test.beforeEach(({ page }) => withoutWebGL(page));
 
+/** It waits 5 seconds before it forgets. */
+const COOLING = 15_000;
+const glitch = (page: Page) => page.locator(".brand__glitch");
+
 const settled = (page: Page) => page.waitForFunction(() => !document.documentElement.dataset.camera);
 
 test("one click on the logo goes home, and the name slips for a moment", async ({ page }) => {
@@ -13,7 +17,7 @@ test("one click on the logo goes home, and the name slips for a moment", async (
   await logo(page).click();
   await expect(page).toHaveURL("/");
   await expect(logo(page)).toHaveAccessibleName("McDougal");
-  await expect(logo(page)).toHaveAccessibleName("McDonnell");
+  await expect(logo(page)).toHaveAccessibleName("McDonnell", { timeout: COOLING });
   await expectNoReload(page);
 });
 
@@ -27,8 +31,40 @@ test("the logo cools off one guess at a time", async ({ page }) => {
   });
   for (let i = 0; i < 3; i++) await logo(page).click();
   const names = () => page.evaluate(() => (window as unknown as { names: string[] }).names);
-  await expect.poll(names).toEqual(["McDougal", "McWrench", "McMustard", "McWrench", "McDougal", "McDonnell"]);
+  await expect.poll(names, { timeout: COOLING }).toEqual(["McDougal", "McPickle", "McHungry", "McPickle", "McDougal", "McDonnell"]);
   await expect(page).toHaveURL("/");
+});
+
+test("the logo comments on the guesses, and stops when it cools off", async ({ page }) => {
+  await page.goto("/");
+  const remark = page.getByRole("banner").getByRole("status");
+  await logo(page).click();
+  await expect(remark).toHaveText("");
+  for (const text of ["Not quite…", "Warmer…", "So close…"]) {
+    await logo(page).click();
+    await expect(remark).toHaveText(text);
+  }
+  await expect(remark).toHaveText("", { timeout: COOLING });
+});
+
+test("the logo slips up by itself, once per visit", async ({ page }) => {
+  await page.goto("/");
+  await expect(glitch(page)).toBeVisible();
+  await expect(logo(page)).toHaveAccessibleName("McDonnell");
+  await expect(glitch(page)).toHaveCount(0);
+  await page.goto("/cart");
+  await page.waitForTimeout(4000);
+  await expect(glitch(page)).toHaveCount(0);
+});
+
+test("the logo keeps still for people who want less motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.waitForTimeout(4000);
+  await expect(glitch(page)).toHaveCount(0);
+  await logo(page).click();
+  await expect(logo(page)).toHaveText("McDougal");
+  await expect(glitch(page)).toHaveCount(0);
 });
 
 for (const reducedMotion of ["no-preference", "reduce"] as const) {
@@ -36,7 +72,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await page.emulateMedia({ reducedMotion });
     await page.goto("/");
     await markDocument(page);
-    for (let i = 0; i < 8; i++) await logo(page).click();
+    for (let i = 0; i < 5; i++) await logo(page).click();
     await expect(page).toHaveURL("/kiosk");
     await settled(page);
     await expect(page.getByText("ORDER HERE")).toBeVisible();
@@ -52,7 +88,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await expectNoReload(page);
 
     // And it works a second time.
-    for (let i = 0; i < 8; i++) await logo(page).click();
+    for (let i = 0; i < 5; i++) await logo(page).click();
     await expect(page).toHaveURL("/kiosk");
     await settled(page);
     await page.getByRole("link", { name: "Back to work" }).click();
