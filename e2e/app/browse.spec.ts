@@ -66,7 +66,7 @@ test("browsers keep scripts and styles for good, but only under their current ad
   await expect(page.locator("canvas")).toBeVisible();
 
   const version = await page.locator("#app-main").getAttribute("data-version");
-  const files = ["/cad3d.wasm", "/catalog.css", "/js/blood-dom.min.js", "/js/blood-gpu.min.js", "/nav.js"];
+  const files = ["/cad3d.wasm", "/js/blood-dom.min.js", "/js/blood-gpu.min.js", "/nav.js"];
   expect([...code].sort()).toEqual(files.map((file) => `${file}?v=${version}`));
   const cacheControl = async (path: string) => (await request.get(path)).headers()["cache-control"];
   for (const file of files) {

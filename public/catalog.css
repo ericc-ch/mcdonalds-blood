@@ -1279,7 +1279,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .hw-sprite {
   display: inline-block;
   flex-shrink: 0;
-  background-image: url('/img/hardware-sprite.png');
+  background-image: url('/img/hardware-sprite.webp');
   background-repeat: no-repeat;
   background-size: 800% 600%;
   border-radius: 2px;

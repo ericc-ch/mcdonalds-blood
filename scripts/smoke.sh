@@ -34,7 +34,7 @@ for path in /cart /orders /login /api/session /api/stock/91251A101; do
   check "no-store $path" no-store "$(header cache-control "$B$path")"
 done
 # A browser behind Cloudflare and Fly sends more headers than curl does.
-check 'request with 60 headers' 200 "$(seq 60 | sed 's/.*/X-Extra-&: 1/' | status -H @- "$B/catalog.css")"
+check 'request with 60 headers' 200 "$(seq 60 | sed 's/.*/X-Extra-&: 1/' | status -H @- "$B/nav.js")"
 full="$(curl -s "$B/" | wc -c)"
 check 'a header cannot swap a cached page for a fragment' "$full" "$(curl -s -H 'X-Partial: 1' "$B/" | wc -c)"
 

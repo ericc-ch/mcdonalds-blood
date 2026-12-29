@@ -1,6 +1,7 @@
 // The whole deployment: one Fly machine with a disk, and Cloudflare in front. See docs/deployment.md.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Fly from "@alchemy.run/fly";
+import { purgeCache } from "@distilled.cloud/cloudflare/cache";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
@@ -12,6 +13,14 @@ import * as Redacted from "effect/Redacted";
 const ZONE = "ericc.ch";
 const HOST = `mcmaster.${ZONE}`;
 const PORT = 3000;
+
+/** Empties the CDN for this host only. Runs when its input changes, so `code` makes that every new server. */
+const PurgeCdn = Alchemy.Action(
+  "PurgeCdn",
+  Effect.fn(function* ({ zoneId, host }: { zoneId: string; host: string; code: string }) {
+    yield* purgeCache({ zoneId, hosts: [host] });
+  }),
+);
 
 export default Alchemy.Stack(
   "mcdonnell",
@@ -140,6 +149,8 @@ export default Alchemy.Stack(
         },
       ],
     });
+
+    yield* PurgeCdn({ zoneId: zone.zoneId, host: HOST, code: server.code.hash });
 
     return { url: `https://${HOST}`, origin: app.url };
   }),

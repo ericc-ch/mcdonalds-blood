@@ -6,7 +6,7 @@ One Fly.io machine runs the server and holds the database. Cloudflare's free pla
 visitor -> Cloudflare (TLS, CDN cache, adds the origin key) -> Fly machine (shared-cpu-1x, 256 MB) -> /data volume (1 GB)
 ```
 
-- **Shared pages** (home, categories, search, products, drawings, CAD files, preview images) carry no cookies and send a public `Cache-Control`. Cloudflare answers repeat requests without waking the machine.
+- **Shared pages** (home, categories, search, products, drawings, CAD files, preview images) carry no cookies and send a public `Cache-Control`. Cloudflare answers repeat requests without waking the machine, for up to a day.
 - **Visitor pages** (cart, orders, account, stock) send `no-store` and always reach the machine.
 - **When idle** the machine is suspended, and you pay only for storage. The next uncached request wakes it. Fly says a resume takes a few hundred milliseconds. After a deploy or a host move it is a cold start instead, which also reloads the million-row index.
 - **The database ships inside the image** and is copied to the volume on first boot. Seeding on the machine would be slow, because a new shared CPU gets 5 s of burst and then runs at 1/16 of a core.
@@ -39,7 +39,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcdonnell.fly.dev/
 
 ### Later deploys
 
-Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > Purge Everything** in Cloudflare. That empties the cache for all of `ericc.ch`, which is harmless. Without it, old pages stay for about five minutes, and old drawings and preview images for much longer. Scripts and styles need no purge, because every version has its own address.
+Run `nix develop -c bun run deploy` again. When the new server runs, the deploy also empties Cloudflare's cache for this host, and only this host. A visitor's browser can show an old page for a few more minutes.
 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 

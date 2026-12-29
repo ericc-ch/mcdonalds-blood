@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 Generates a pixel-aligned 8x6 (48-tile) antialiased raster industrial hardware sprite sheet
-(768x576, 96x96 per tile) in public/img/hardware-sprite.png using only Python stdlib.
+(768x576, 96x96 per tile) in public/img/hardware-sprite.webp. Needs cwebp:
+nix shell nixpkgs#python3 nixpkgs#libwebp -c python3 scripts/gen_sprite.py
 Each tile corresponds 1:1 to subcategories 0..47 in blood/catalog/model.blood.
 """
 import math
 import os
 import struct
+import subprocess
 import zlib
 
 COLS = 8
@@ -438,7 +440,7 @@ def draw_tile(idx):
     return c.downsample()
 
 
-def write_png(path, width, height, rgb_bytes):
+def png_bytes(width, height, rgb_bytes):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
@@ -449,11 +451,7 @@ def write_png(path, width, height, rgb_bytes):
         raw.extend(rgb_bytes[y * stride:(y + 1) * stride])
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(png)
-    return len(png)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
 
 
 def main():
@@ -466,9 +464,9 @@ def main():
             src_off = ty * TILE * 3
             dst_off = ((row * TILE + ty) * W + col * TILE) * 3
             sheet[dst_off:dst_off + TILE * 3] = tile_rgb[src_off:src_off + TILE * 3]
-    out_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "img", "hardware-sprite.png")
-    sz = write_png(out_path, W, H, sheet)
-    print(f"Generated 48-tile sprite sheet: {out_path} ({W}x{H}, {sz:,} bytes)")
+    out_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "img", "hardware-sprite.webp")
+    subprocess.run(["cwebp", "-quiet", "-q", "80", "-m", "6", "-o", out_path, "--", "-"], input=png_bytes(W, H, sheet), check=True)
+    print(f"Generated 48-tile sprite sheet: {out_path} ({W}x{H}, {os.path.getsize(out_path):,} bytes)")
 
 
 if __name__ == "__main__":

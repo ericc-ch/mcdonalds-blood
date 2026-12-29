@@ -96,8 +96,9 @@ const ROUTE_STOCK: u32 = 24u32
 const ROUTE_OG: u32 = 25u32
 const ROUTE_KIOSK: u32 = 26u32
 
-/// Browsers revalidate quickly, the CDN holds pages for five minutes.
-const SHELL_CACHE_CONTROL: str = "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
+/// For everything that only changes with a deploy. Browsers check again quickly. The CDN holds it for a day,
+/// because alchemy.run.ts empties the CDN on every deploy.
+const SHELL_CACHE_CONTROL: str = "public, max-age=30, s-maxage=86400, stale-while-revalidate=600"
 /// For files whose content never changes under the same address. Give a changed photo or sprite a new name.
 const IMMUTABLE_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
 const SVG_CSP: str = "default-src 'none'; style-src 'unsafe-inline'"
@@ -157,7 +158,6 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/kiosk", ROUTE_KIOSK)?
     add_read_route(mut b, mut ids, "/kiosk.css", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/kiosk.svg", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/catalog.css", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/cad3d.wasm", ROUTE_STATIC)?
@@ -226,7 +226,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     let partials: std.Map<str, CachedPage> = std.Map.with_capacity<str, CachedPage>(96u64)
 
     if load_file_bytes("${site_dir}/index.html") is .Some(bs) {
-        assets.insert("/", make_static_asset("text/html; charset=utf-8", "public, max-age=60", move bs, true))
+        assets.insert("/", make_static_asset("text/html; charset=utf-8", SHELL_CACHE_CONTROL, move bs, true))
     }
     if load_file_bytes("${site_dir}/404.html") is .Some(bs) {
         assets.insert("/404.html", make_static_asset("text/html; charset=utf-8", "public, max-age=60", move bs, true))
@@ -249,7 +249,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         let cat = idx.cats[ci]
         let slug = cat.slug
         if load_file_bytes("${site_dir}/c/${slug}/index.html") is .Some(bs) {
-            assets.insert("/c/${slug}", make_static_asset("text/html; charset=utf-8", "public, max-age=60", move bs, true))
+            assets.insert("/c/${slug}", make_static_asset("text/html; charset=utf-8", SHELL_CACHE_CONTROL, move bs, true))
         }
         let cat_meta = catalog.PageMeta {
             title: "${cat.name} — McDonnelly",
@@ -276,14 +276,13 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         }
         let full_doc = catalog.build_document(site, meta.clone(), { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
         let full_raw = str_to_vec_u8(full_doc.render())
-        assets.insert(canon.clone(), make_static_asset("text/html; charset=utf-8", "public, max-age=30", move full_raw, true))
+        assets.insert(canon.clone(), make_static_asset("text/html; charset=utf-8", SHELL_CACHE_CONTROL, move full_raw, true))
         let part_html = catalog.render_partial_main(site, meta, { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
         partials.insert(canon, make_cached_page(part_html, 6u8))
     }
 
     // Addresses with the current `?v=` are immutable instead, see ROUTE_STATIC.
     let code: Vec<(str, str)> = [
-        ("/catalog.css", "text/css; charset=utf-8"),
         ("/nav.js", "application/javascript; charset=utf-8"),
         ("/js/blood-dom.min.js", "application/javascript; charset=utf-8"),
         ("/js/blood-gpu.min.js", "application/javascript; charset=utf-8"),
@@ -304,17 +303,17 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         assets.insert("/favicon.svg", make_static_asset("image/svg+xml", "public, max-age=86400", move bs, true))
     }
     // Single cached 48-tile hardware raster sprite sheet (eliminates 48 image waterfalls!)
-    if load_file_bytes("${site_dir}/img/hardware-sprite.png") is .Some(bs) {
-        assets.insert("/img/hardware-sprite.png", make_static_asset("image/png", IMMUTABLE_CACHE_CONTROL, move bs, false))
+    if load_file_bytes("${site_dir}/img/hardware-sprite.webp") is .Some(bs) {
+        assets.insert("/img/hardware-sprite.webp", make_static_asset("image/webp", IMMUTABLE_CACHE_CONTROL, move bs, false))
     }
     if load_file_bytes("${site_dir}/fonts/jost-condensed.woff2") is .Some(bs) {
         assets.insert("/fonts/jost-condensed.woff2", make_static_asset("font/woff2", IMMUTABLE_CACHE_CONTROL, move bs, false))
     }
-    let imgs: Vec<str> = ["fasteners.jpg", "raw-metals.jpg", "pipe-fittings.jpg", "bearings-gears.jpg"]
+    let imgs: Vec<str> = ["fasteners.webp", "raw-metals.webp", "pipe-fittings.webp", "bearings-gears.webp"]
     for i in 0u64..imgs.len() {
         let name = imgs[i]
         if load_file_bytes("${site_dir}/img/${name}") is .Some(bs) {
-            assets.insert("/img/${name}", make_static_asset("image/jpeg", IMMUTABLE_CACHE_CONTROL, move bs, false))
+            assets.insert("/img/${name}", make_static_asset("image/webp", IMMUTABLE_CACHE_CONTROL, move bs, false))
         }
     }
     (assets, partials)
@@ -686,7 +685,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         _ => 0u32,
     }
 
-    // Ultra-fast path: static CSS, JS, 48-tile sprite PNG, photos, sitemap, robots + health + live suggest JSON
+    // Ultra-fast path: static CSS, JS, 48-tile sprite, photos, sitemap, robots + health + live suggest JSON
     if route_id == ROUTE_STATIC {
         let key = if norm_len == raw_bytes.len() { ctx.path } else { std.text.from_utf8_lossy(norm_bytes) }
         if h.assets.lookup_str(key) is .Some(asset) {
@@ -728,7 +727,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             query: q,
             suggestions: items,
         })
-        .with_header("Cache-Control", "public, max-age=15, s-maxage=60")
+        .with_header("Cache-Control", SHELL_CACHE_CONTROL)
         .with_header("Server-Timing", "suggest-1m;dur=${format_dur_ms(dur)}")
     }
     if route_id == ROUTE_STOCK {
@@ -1483,9 +1482,15 @@ priv fn run_server() -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.
         std.sys.Stdio.eprintln("${version_file} is missing, run scripts/build.sh")
         return false
     }
+    let styles_file = "${site_dir}/catalog.css"
+    let styles = if load_file_bytes(styles_file) is .Some(bs) { std.text.from_utf8_lossy(bs) } else {
+        std.sys.Stdio.eprintln("${styles_file} is missing, run scripts/build.sh")
+        return false
+    }
     let site = catalog.Site {
         origin: std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000",
         version: version.clone(),
+        styles: styles,
     }
     let origin_key = std.sys.Env.var("ORIGIN_KEY") ?? ""
 

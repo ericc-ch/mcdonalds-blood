@@ -9,6 +9,8 @@ pub struct Site {
     /// Fingerprint of the scripts, styles and 3D viewer, made by scripts/build.sh. Their addresses end in
     /// `?v=<version>`, so browsers can keep them for good and still get new ones after a deploy.
     pub version: str
+    /// The shop's stylesheet. Every page contains it, so the first paint does not wait for a second request.
+    pub styles: str
 }
 
 /// Page head and header state. The defaults describe a shared page that is the same for every visitor
@@ -28,7 +30,7 @@ pub struct PageMeta {
     pub shell_cached: bool = true
 }
 
-/// Renders one of the 48 hardware tiles from the single cached 8x6 raster sprite sheet (`/img/hardware-sprite.png`).
+/// Renders one of the 48 hardware tiles from the single cached 8x6 raster sprite sheet (`/img/hardware-sprite.webp`).
 pub fn draw_sprite_tile(sub_idx: u16, size_cls: str, label: str, mut v: web.View<web.NoMsg>) {
     v.span { v =>
         v.class("hw-sprite ${size_cls} hw-sprite--${sub_idx}")
@@ -221,7 +223,7 @@ pub fn build_document(site: Site, meta: PageMeta, draw_main: (mut web.View<web.N
     h.twitter.card = "summary_large_image"
     h.twitter.image = h.og.image.clone()
     h.preload_font("/fonts/jost-condensed.woff2")
-    h.stylesheet("/catalog.css?v=${site.version}")
+    h.style(site.styles)
     h.favicon_svg("/favicon.svg")
     h.module_script("/nav.js?v=${site.version}")
 

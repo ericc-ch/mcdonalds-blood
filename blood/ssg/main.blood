@@ -12,6 +12,7 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
     let info = catalog.Site {
         origin: std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000",
         version: args[1].clone(),
+        styles: std.text.from_utf8_lossy(std.sys.Fs.read("public/catalog.css")?),
     }
 
     let cats = catalog.build_categories()

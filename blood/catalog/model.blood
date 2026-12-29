@@ -306,7 +306,7 @@ pub fn build_categories() -> Vec<Category> {
             name: "Fastening & Joining",
             short_name: "Fasteners",
             summary: "Socket head cap screws, hex bolts, lock nuts, washers, and retaining hardware in inch and metric sizes.",
-            photo_url: "/img/fasteners.jpg",
+            photo_url: "/img/fasteners.webp",
             drawing_kind: "screw",
         },
         Category {
@@ -315,7 +315,7 @@ pub fn build_categories() -> Vec<Category> {
             name: "Raw Materials",
             short_name: "Raw Materials",
             summary: "Precision-cut 6061/7075 aluminum bar, 304/316 stainless rod, C360 brass stock, and machinable engineering plastics.",
-            photo_url: "/img/raw-metals.jpg",
+            photo_url: "/img/raw-metals.webp",
             drawing_kind: "bar",
         },
         Category {
@@ -324,7 +324,7 @@ pub fn build_categories() -> Vec<Category> {
             name: "Pipe, Tubing, Hose & Fittings",
             short_name: "Pipe & Fittings",
             summary: "NPT brass and 316 stainless pipe fittings, compression tube fittings, ball valves, and chemical-resistant tubing.",
-            photo_url: "/img/pipe-fittings.jpg",
+            photo_url: "/img/pipe-fittings.webp",
             drawing_kind: "fitting",
         },
         Category {
@@ -333,7 +333,7 @@ pub fn build_categories() -> Vec<Category> {
             name: "Power Transmission & Bearings",
             short_name: "Bearings & Gears",
             summary: "ABEC-rated deep-groove ball bearings, SAE 841 bronze sleeve bushings, clamping shaft collars, and machined spur gears.",
-            photo_url: "/img/bearings-gears.jpg",
+            photo_url: "/img/bearings-gears.webp",
             drawing_kind: "bearing",
         },
         Category {
