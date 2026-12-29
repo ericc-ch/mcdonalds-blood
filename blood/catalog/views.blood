@@ -281,29 +281,32 @@ pub fn draw_home_main(idx: CatalogIndex, mut v: web.View<web.NoMsg>) {
         v.aside { v =>
             v.class("cat-rail")
             v.aria_label("Product categories")
-            v.h2 { v => v.class("rail-heading"); v.text("All Products") }
-            v.p { v => v.class("rail-meta"); v.text("${format_count(idx.sku_count())} parts · Same-day ship") }
-            v.ul { v =>
-                v.class("cat-rail__list")
-                for ci in 0u64..idx.cats.len() {
-                    let c = idx.cats[ci]
-                    let cnt = idx.cat_count(c.idx)
-                    v.li { v =>
-                        v.a("/c/${c.slug}") { v =>
-                            v.class("cat-rail__link")
-                            v.span { v => v.text(c.name) }
-                            v.span { v => v.class("cat-rail__count"); v.text(format_count(cnt)) }
+            v.div { v =>
+                v.class("rail-scroll")
+                v.h2 { v => v.class("rail-heading"); v.text("All Products") }
+                v.p { v => v.class("rail-meta"); v.text("${format_count(idx.sku_count())} parts · Same-day ship") }
+                v.ul { v =>
+                    v.class("cat-rail__list")
+                    for ci in 0u64..idx.cats.len() {
+                        let c = idx.cats[ci]
+                        let cnt = idx.cat_count(c.idx)
+                        v.li { v =>
+                            v.a("/c/${c.slug}") { v =>
+                                v.class("cat-rail__link")
+                                v.span { v => v.text(c.name) }
+                                v.span { v => v.class("cat-rail__count"); v.text(format_count(cnt)) }
+                            }
                         }
                     }
                 }
-            }
-            v.div { v =>
-                v.class("rail-quickbox")
-                v.h3 { v => v.class("rail-quickbox__title"); v.text("Know your part numbers?") }
-                v.p { v => v.class("rail-quickbox__text"); v.text("Paste a CSV bill of materials or enter part numbers directly.") }
-                v.a("/quick-order") { v =>
-                    v.class("btn-secondary btn-full")
-                    v.text("Open Bulk Quick Order")
+                v.div { v =>
+                    v.class("rail-quickbox")
+                    v.h3 { v => v.class("rail-quickbox__title"); v.text("Know your part numbers?") }
+                    v.p { v => v.class("rail-quickbox__text"); v.text("Paste a CSV bill of materials or enter part numbers directly.") }
+                    v.a("/quick-order") { v =>
+                        v.class("btn-secondary btn-full")
+                        v.text("Open Bulk Quick Order")
+                    }
                 }
             }
         }
@@ -429,17 +432,20 @@ pub fn draw_category_hub_main(idx: CatalogIndex, cat: Category, mut v: web.View<
         v.aside { v =>
             v.class("cat-rail")
             v.aria_label("Product categories")
-            v.h2 { v => v.class("rail-heading"); v.text("All Products") }
-            v.ul { v =>
-                v.class("cat-rail__list")
-                for ci in 0u64..idx.cats.len() {
-                    let c = idx.cats[ci]
-                    let active = c.idx == cat.idx
-                    v.li { v =>
-                        v.a("/c/${c.slug}") { v =>
-                            v.class(if active { "cat-rail__link is-active" } else { "cat-rail__link" })
-                            v.span { v => v.text(c.name) }
-                            v.span { v => v.class("cat-rail__count"); v.text(format_count(idx.cat_count(c.idx))) }
+            v.div { v =>
+                v.class("rail-scroll")
+                v.h2 { v => v.class("rail-heading"); v.text("All Products") }
+                v.ul { v =>
+                    v.class("cat-rail__list")
+                    for ci in 0u64..idx.cats.len() {
+                        let c = idx.cats[ci]
+                        let active = c.idx == cat.idx
+                        v.li { v =>
+                            v.a("/c/${c.slug}") { v =>
+                                v.class(if active { "cat-rail__link is-active" } else { "cat-rail__link" })
+                                v.span { v => v.text(c.name) }
+                                v.span { v => v.class("cat-rail__count"); v.text(format_count(idx.cat_count(c.idx))) }
+                            }
                         }
                     }
                 }
@@ -537,6 +543,16 @@ pub fn draw_category_hub_main(idx: CatalogIndex, cat: Category, mut v: web.View<
     }
 }
 
+/// The text of an "add to order" button, and the "Added ✓" that nav.js shows in its place for a moment.
+/// Both always take up room, so the button keeps its size and nothing around it moves.
+pub fn draw_add_label(text: str, mut v: web.View<web.NoMsg>) {
+    v.span { v =>
+        v.class("add-label")
+        v.span { v => v.class("add-label__add"); v.text(text) }
+        v.span { v => v.class("add-label__added"); v.text("Added ✓") }
+    }
+}
+
 /// Renders the McMaster-style live facet sidebar with explicit zero-count disabled states.
 priv fn draw_facet_rail(base_path: str, fq: FilterQuery, res: FilterResult, mut v: web.View<web.NoMsg>) {
     let has_any = fq.system != "" || fq.material != "" || fq.size != "" || fq.spec_a != "" || fq.finish != "" || fq.in_stock_only || (base_path == "/s" && fq.cat_slug != "")
@@ -545,55 +561,58 @@ priv fn draw_facet_rail(base_path: str, fq: FilterQuery, res: FilterResult, mut 
         v.id("facet-rail")
         v.aria_label("Parametric specification filters")
         v.div { v =>
-            v.class("facet-rail__head")
-            v.h2 { v => v.class("rail-heading"); v.text("Filter Specifications") }
-            if has_any {
-                let clear_url = base_path.clone()
-                if fq.q != "" { add_param(mut clear_url, "q", fq.q) }
-                v.a(clear_url) { v =>
-                    v.class("facet-clear")
-                    v.text("Clear all")
+            v.class("rail-scroll")
+            v.div { v =>
+                v.class("facet-rail__head")
+                v.h2 { v => v.class("rail-heading"); v.text("Filter Specifications") }
+                if has_any {
+                    let clear_url = base_path.clone()
+                    if fq.q != "" { add_param(mut clear_url, "q", fq.q) }
+                    v.a(clear_url) { v =>
+                        v.class("facet-clear")
+                        v.text("Clear all")
+                    }
                 }
             }
-        }
-        // On a phone the filters would push the parts several screens down, so they start folded.
-        v.label { v =>
-            v.class("facet-toggle")
-            v.input { v => v.type_attr("checkbox") }
-            v.text("Show filters")
-        }
+            // On a phone the filters would push the parts several screens down, so they start folded.
+            v.label { v =>
+                v.class("facet-toggle")
+                v.input { v => v.type_attr("checkbox") }
+                v.text("Show filters")
+            }
 
-        for gi in 0u64..res.facets.len() {
-            let g = res.facets[gi]
-            v.div { v =>
-                v.class("facet-group")
-                v.h3 { v => v.class("facet-group__title"); v.text(g.title) }
-                v.ul { v =>
-                    v.class("facet-list")
-                    for oi in 0u64..g.options.len() {
-                        let opt = g.options[oi]
-                        let is_zero = opt.count == 0u32 && !opt.active
-                        v.li { v =>
-                            if is_zero {
-                                // Zero-count state: stays visible in order, visually dimmed & non-navigable
-                                v.span { v =>
-                                    v.class("facet-item facet-item--zero")
-                                    v.aria("disabled", "true")
-                                    v.span { v => v.class("facet-item__box"); v.text("") }
-                                    v.span { v => v.class("facet-item__label"); v.text(opt.label) }
-                                    v.span { v => v.class("facet-item__count"); v.text("0") }
-                                }
-                            } else {
-                                let href = build_filter_url(base_path, fq, g.key, opt.value, opt.active)
-                                v.a(href) { v =>
-                                    v.class(if opt.active { "facet-item is-active" } else { "facet-item" })
-                                    v.data("preserve-rail", "1")
+            for gi in 0u64..res.facets.len() {
+                let g = res.facets[gi]
+                v.div { v =>
+                    v.class("facet-group")
+                    v.h3 { v => v.class("facet-group__title"); v.text(g.title) }
+                    v.ul { v =>
+                        v.class("facet-list")
+                        for oi in 0u64..g.options.len() {
+                            let opt = g.options[oi]
+                            let is_zero = opt.count == 0u32 && !opt.active
+                            v.li { v =>
+                                if is_zero {
+                                    // Zero-count state: stays visible in order, visually dimmed & non-navigable
                                     v.span { v =>
-                                        v.class("facet-item__box")
-                                        v.text(if opt.active { "✓" } else { "" })
+                                        v.class("facet-item facet-item--zero")
+                                        v.aria("disabled", "true")
+                                        v.span { v => v.class("facet-item__box"); v.text("") }
+                                        v.span { v => v.class("facet-item__label"); v.text(opt.label) }
+                                        v.span { v => v.class("facet-item__count"); v.text("0") }
                                     }
-                                    v.span { v => v.class("facet-item__label"); v.text(opt.label) }
-                                    v.span { v => v.class("facet-item__count"); v.text(format_count(opt.count)) }
+                                } else {
+                                    let href = build_filter_url(base_path, fq, g.key, opt.value, opt.active)
+                                    v.a(href) { v =>
+                                        v.class(if opt.active { "facet-item is-active" } else { "facet-item" })
+                                        v.data("preserve-rail", "1")
+                                        v.span { v =>
+                                            v.class("facet-item__box")
+                                            v.text(if opt.active { "✓" } else { "" })
+                                        }
+                                        v.span { v => v.class("facet-item__label"); v.text(opt.label) }
+                                        v.span { v => v.class("facet-item__count"); v.text(format_count(opt.count)) }
+                                    }
                                 }
                             }
                         }
@@ -786,7 +805,7 @@ priv fn draw_spec_table_area(
                                         v.button { v =>
                                             v.type_attr("submit")
                                             v.class("row-add-btn")
-                                            v.text("Add")
+                                            draw_add_label("Add", mut v)
                                         }
                                     }
                                 }
@@ -993,7 +1012,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                         v.button { v =>
                             v.type_attr("submit")
                             v.class("btn-primary btn-grow")
-                            v.text("Add to Order")
+                            draw_add_label("Add to Order", mut v)
                         }
                     }
                 }

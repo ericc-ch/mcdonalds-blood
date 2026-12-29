@@ -5,6 +5,7 @@
   font-weight: 300 900;
   font-display: swap;
 }
+html { overflow-y: auto; }
 .topbar, .site-footer { display: none; }
 #app-main { display: flex; flex: 1; }
 

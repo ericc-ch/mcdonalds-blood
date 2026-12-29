@@ -200,7 +200,7 @@ priv fn draw_kiosk_add(add: KioskAdd, mut v: web.View<web.NoMsg>) {
             v.type_attr("submit")
             v.class("kiosk-btn")
             v.aria_label(add.label)
-            v.text(add.text)
+            draw_add_label(add.text, mut v)
         }
     }
 }

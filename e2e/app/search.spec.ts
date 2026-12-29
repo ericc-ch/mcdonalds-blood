@@ -1,4 +1,4 @@
-import { expect, expectNoReload, follow, markDocument, PART, rows, test, total } from "./helpers";
+import { expect, expectNoReload, follow, hold, markDocument, PART, rows, test, total } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const box = (page: Page) => page.getByLabel(/^Search catalog/);
@@ -121,4 +121,37 @@ test("suggestions can be clicked and dismissed", async ({ page }) => {
   const target = await suggestions(page).first().getAttribute("href");
   await suggestions(page).first().click();
   await expect(page).toHaveURL(target!);
+});
+
+for (const [how, close] of [
+  ["searching", (page: Page) => box(page).press("Enter")],
+  ["Escape", (page: Page) => box(page).press("Escape")],
+  ["a click elsewhere", (page: Page) => page.locator(".site-footer").click({ position: { x: 5, y: 5 } })],
+  ["picking one", (page: Page) => suggestions(page).first().click()],
+] as const) {
+  test(`suggestions that arrive after ${how} do not open`, async ({ page }) => {
+    await page.goto("/");
+    await box(page).fill("608");
+    await expect(suggestions(page).first()).toBeVisible();
+
+    const release = await hold(page, /\/api\/suggest\?q=608\+?(%20)?bearing/);
+    const asked = page.waitForRequest(/bearing/);
+    const answered = page.waitForResponse(/api\/suggest.*bearing/);
+    await box(page).fill("608 bearing");
+    await asked;
+    await close(page);
+    release();
+    await (await answered).finished();
+    await page.waitForTimeout(100); // Nothing happens, so there is nothing to wait for.
+    await expect(page.locator("#search-suggest")).toBeHidden();
+  });
+}
+
+test("searching before the suggestions are asked for leaves them closed", async ({ page }) => {
+  await page.goto("/");
+  await box(page).fill("608 bearing");
+  await box(page).press("Enter");
+  await expect(page).toHaveURL(/\/s\?q=608/);
+  await page.waitForTimeout(300);
+  await expect(page.locator("#search-suggest")).toBeHidden();
 });

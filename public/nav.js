@@ -141,7 +141,14 @@
     });
   };
 
+  let suggestSeq = 0;
+  let suggestIdx = -1;
+  let suggestTimer = null;
+
+  /** Also drops a suggestion request that is waiting or on its way, so that its answer cannot open the box again. */
   const closeSuggest = () => {
+    clearTimeout(suggestTimer);
+    suggestSeq++;
     const box = document.getElementById('search-suggest');
     if (box) {
       box.setAttribute('hidden', 'hidden');
@@ -161,7 +168,7 @@
   };
 
   const swapMain = (next, preserveRail) => {
-    const oldRail = preserveRail ? document.getElementById('facet-rail') : null;
+    const oldRail = preserveRail ? document.querySelector('.facet-rail .rail-scroll') : null;
     const railTop = oldRail ? oldRail.scrollTop : 0;
     document.getElementById('app-main').replaceWith(next);
     syncHeader(next);
@@ -170,7 +177,7 @@
     hydrateWarehouseStock();
     prefetchModel();
     if (preserveRail) {
-      const newRail = document.getElementById('facet-rail');
+      const newRail = document.querySelector('.facet-rail .rail-scroll');
       if (newRail) newRail.scrollTop = railTop;
     }
   };
@@ -381,10 +388,6 @@
   };
 
   // Live as-you-type autocomplete (/api/suggest?q=...) using safe DOM node builders (zero innerHTML!)
-  let suggestSeq = 0;
-  let suggestIdx = -1;
-  let suggestTimer = null;
-
   const renderSuggest = (items) => {
     const box = document.getElementById('search-suggest');
     if (!box) return;
@@ -451,6 +454,7 @@
     });
 
     searchInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeSuggest();
       const box = document.getElementById('search-suggest');
       if (!box || box.hasAttribute('hidden')) return;
       const links = box.querySelectorAll('.suggest-item');
@@ -469,8 +473,6 @@
         const target = links[suggestIdx].href;
         closeSuggest();
         navigate(target, { push: true, scrollY: 0 });
-      } else if (e.key === 'Escape') {
-        closeSuggest();
       }
     });
   }
@@ -680,7 +682,6 @@
     if (form.hasAttribute('data-cart-add')) {
       e.preventDefault();
       const btn = form.querySelector('button[type="submit"]');
-      const orig = btn ? btn.textContent : '';
       try {
         const body = new URLSearchParams(new FormData(form)).toString();
         const r = await fetch(form.getAttribute('action'), {
@@ -701,12 +702,8 @@
           }
           offerWashers();
           if (btn) {
-            btn.textContent = 'Added ✓';
             btn.classList.add('is-added');
-            setTimeout(() => {
-              btn.textContent = orig;
-              btn.classList.remove('is-added');
-            }, 900);
+            setTimeout(() => btn.classList.remove('is-added'), 900);
           }
           return;
         }

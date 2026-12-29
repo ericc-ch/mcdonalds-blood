@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addToCart, cartCount, cents, expect, expectNoReload, hold, markDocument, OTHER_PART, PART, SCREWS, test } from "./helpers";
+import { addToCart, cartCount, cents, expect, expectNoReload, hold, markDocument, OTHER_PART, PART, SCREWS, test, withoutWebGL } from "./helpers";
 
 const line = (page: Page, part: string) => page.locator("tbody tr").filter({ has: page.getByRole("link", { name: part, exact: true }) });
 const summary = async (page: Page) => {
@@ -23,6 +23,41 @@ test("adding from the parts table and product page updates the count in place", 
   await page.goto("/");
   await expect(cartCount(page)).toHaveText("3");
 });
+
+for (const [where, url] of [
+  ["parts table", SCREWS],
+  ["product page", `/p/${PART}`],
+  ["kiosk", "/kiosk"],
+] as const) {
+  test(`adding from the ${where} moves nothing`, async ({ page }) => {
+    if (where === "kiosk") await withoutWebGL(page);
+    await page.goto(url);
+    const form = page.locator("form[data-cart-add]").first();
+    const button = form.getByRole("button");
+    const text = await button.innerText();
+    await button.scrollIntoViewIfNeeded();
+    await page.evaluate(() => Promise.all([document.fonts.ready, ...document.getAnimations().map((a) => a.finished)]));
+    // Every cell, form and button on the page, so that a wider column or a taller row shows up too.
+    const places = () =>
+      page.locator("#app-main").evaluate((main) =>
+        [...main.querySelectorAll(":is(td, form, button):not(dialog *)")].map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [x, y, width, height].join(" ");
+        }),
+      );
+    const before = await places();
+
+    await button.click();
+    await expect(form.getByText("Added ✓")).toBeVisible();
+    expect(await places()).toEqual(before);
+    // A second pack while the first is still being confirmed. The kiosk's offer may already be in front of the button.
+    await button.dispatchEvent("click");
+    await expect(cartCount(page)).toHaveText("2");
+    await expect(form.getByText("Added ✓")).toBeHidden();
+    expect(await button.innerText()).toBe(text);
+    expect(await places()).toEqual(before);
+  });
+}
 
 test("quantities can be changed, removed and cleared", async ({ page }) => {
   await addToCart(page, PART, 1);

@@ -20,6 +20,32 @@ test("clicking through the catalog swaps pages without a reload", async ({ page 
   await expectNoReload(page);
 });
 
+for (const url of ["/", "/c/fasteners", SCREWS, "/s?q=608+bearing"]) {
+  test(`the sidebar of ${url} is as tall as the page, and its content stays in view`, async ({ page }) => {
+    await page.goto(url);
+    const measure = () =>
+      page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        return { shell: box(".catalog-shell"), rail: box(".cat-rail, .facet-rail"), content: box(".rail-scroll") };
+      });
+    for (const end of ["top", "bottom"]) {
+      if (end === "bottom") await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const { shell, rail, content } = await measure();
+      expect(rail.top, end).toBe(shell.top);
+      expect(rail.bottom, end).toBe(shell.bottom);
+      expect(content.bottom, end).toBeGreaterThan(200);
+    }
+  });
+}
+
+test("the filters stay scrolled where they were when one is picked", async ({ page }) => {
+  await page.goto(SCREWS);
+  const rail = page.locator(".rail-scroll");
+  await rail.evaluate((el) => el.scrollTo(0, 100));
+  await follow(page, page.locator('.facet-item[href*="mat="]').first());
+  expect(await rail.evaluate((el) => el.scrollTop)).toBe(100);
+});
+
 test("back and forward restore the page and the scroll position", async ({ page }) => {
   await page.goto(SCREWS);
   const link = page.locator(".part-link").nth(40);

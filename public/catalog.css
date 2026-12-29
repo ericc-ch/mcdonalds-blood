@@ -40,6 +40,7 @@ html {
   color: var(--ink);
   font-family: var(--font-sans);
   line-height: 1.45;
+  overflow-y: scroll; /* On short pages too, or the header would move by the width of the scrollbar. */
   -webkit-font-smoothing: antialiased;
 }
 
@@ -271,21 +272,22 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   margin: 0 auto;
 }
 
-/* Two-column Catalog Shell (Sticky Left Rail + Main Content) */
+/* Two-column catalog shell. The rail is as tall as the page, and what it holds stays in view. */
 .catalog-shell {
   display: grid;
   grid-template-columns: 256px minmax(0, 1fr);
-  align-items: start;
   min-height: calc(100vh - 110px);
 }
 
 .cat-rail, .facet-rail {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.rail-scroll {
   position: sticky;
   top: 58px;
   max-height: calc(100vh - 58px);
   overflow-y: auto;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
   padding: 18px 16px 28px;
 }
 
@@ -988,6 +990,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .row-add-btn:hover { background: var(--green-hover); }
 .row-add-btn.is-added { background: #1d591d; border-color: #1d591d; }
 
+/* Both texts of an add button share one cell, so the button is always as wide as the longer one. */
+.add-label { display: inline-grid; justify-items: center; }
+.add-label > * { grid-area: 1 / 1; }
+.add-label__added, .is-added .add-label__add { visibility: hidden; }
+.is-added .add-label__added { visibility: visible; }
+
 /* Pagination */
 .pagination {
   display: flex;
@@ -1320,13 +1328,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .topnav { order: 2; flex: 1 0 100%; }
   .brand { min-width: 0; }
   .brand-remark { left: 12px; top: 48px; z-index: 1; }
-  .cat-rail, .facet-rail { top: 0; max-height: 100vh; }
+  .rail-scroll { top: 0; max-height: 100vh; }
 }
 @media (max-width: 820px) {
   .facet-toggle { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; font-weight: 600; }
   .facet-rail:not(:has(.facet-toggle input:checked)) .facet-group { display: none; }
   .catalog-shell { grid-template-columns: 1fr; }
-  .cat-rail, .facet-rail { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--border); }
+  .cat-rail, .facet-rail { border-right: 0; border-bottom: 1px solid var(--border); }
+  .rail-scroll { position: static; max-height: none; }
   .catalog-content { padding: 16px; }
   .quick-grid, .hub-sub-grid, .related-grid { grid-template-columns: minmax(0, 1fr); }
   .cart-header, .receipt-head { flex-wrap: wrap; }

@@ -109,7 +109,7 @@ test.describe("3D restaurant", () => {
     await expect(page).toHaveURL("/");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Industrial Hardware & Engineering Supply");
     await expect(page.locator(".topbar")).toBeVisible();
-    await expect(page.locator("html")).toHaveCSS("overflow", "visible");
+    await expect(page.locator("html")).toHaveCSS("overflow-y", "scroll"); // as on every page of the shop
     await expectNoReload(page);
   });
 
