@@ -117,58 +117,53 @@ priv fn add_route(mut b: http.RouterBuilder, mut ids: Vec<u32>, method: http.Met
     ids.push(logical_id)
 }
 
-priv fn add_read_route(mut b: http.RouterBuilder, mut ids: Vec<u32>, pattern: str, logical_id: u32) fails { http.RouteConflict } {
-    add_route(mut b, mut ids, http.Method.Get, pattern, logical_id)?
-    add_route(mut b, mut ids, http.Method.Head, pattern, logical_id)?
-}
-
 priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     let b = http.RouterBuilder.new()
     let ids: Vec<u32> = []
-    add_read_route(mut b, mut ids, "/", ROUTE_HOME)?
-    add_read_route(mut b, mut ids, "/c/{cat}", ROUTE_CATEGORY)?
-    add_read_route(mut b, mut ids, "/c/{cat}/{sub}", ROUTE_SUBCATEGORY)?
-    add_read_route(mut b, mut ids, "/s", ROUTE_SEARCH)?
-    add_read_route(mut b, mut ids, "/p/{part}", ROUTE_PDP)?
-    add_read_route(mut b, mut ids, "/quick-order", ROUTE_QUICK_ORDER)?
+    add_route(mut b, mut ids, http.Method.Get, "/", ROUTE_HOME)?
+    add_route(mut b, mut ids, http.Method.Get, "/c/{cat}", ROUTE_CATEGORY)?
+    add_route(mut b, mut ids, http.Method.Get, "/c/{cat}/{sub}", ROUTE_SUBCATEGORY)?
+    add_route(mut b, mut ids, http.Method.Get, "/s", ROUTE_SEARCH)?
+    add_route(mut b, mut ids, http.Method.Get, "/p/{part}", ROUTE_PDP)?
+    add_route(mut b, mut ids, http.Method.Get, "/quick-order", ROUTE_QUICK_ORDER)?
     add_route(mut b, mut ids, http.Method.Post, "/quick-order", ROUTE_QUICK_ORDER)?
-    add_read_route(mut b, mut ids, "/cart", ROUTE_CART)?
+    add_route(mut b, mut ids, http.Method.Get, "/cart", ROUTE_CART)?
     add_route(mut b, mut ids, http.Method.Post, "/cart/add", ROUTE_CART_ADD)?
     add_route(mut b, mut ids, http.Method.Post, "/cart/update", ROUTE_CART_UPDATE)?
     add_route(mut b, mut ids, http.Method.Post, "/cart/clear", ROUTE_CART_CLEAR)?
     add_route(mut b, mut ids, http.Method.Post, "/checkout", ROUTE_CHECKOUT)?
-    add_read_route(mut b, mut ids, "/orders", ROUTE_ORDERS)?
-    add_read_route(mut b, mut ids, "/orders/{code}", ROUTE_ORDER_DETAIL)?
-    add_read_route(mut b, mut ids, "/login", ROUTE_LOGIN)?
+    add_route(mut b, mut ids, http.Method.Get, "/orders", ROUTE_ORDERS)?
+    add_route(mut b, mut ids, http.Method.Get, "/orders/{code}", ROUTE_ORDER_DETAIL)?
+    add_route(mut b, mut ids, http.Method.Get, "/login", ROUTE_LOGIN)?
     add_route(mut b, mut ids, http.Method.Post, "/login", ROUTE_LOGIN)?
-    add_read_route(mut b, mut ids, "/register", ROUTE_REGISTER)?
+    add_route(mut b, mut ids, http.Method.Get, "/register", ROUTE_REGISTER)?
     add_route(mut b, mut ids, http.Method.Post, "/register", ROUTE_REGISTER)?
     add_route(mut b, mut ids, http.Method.Post, "/logout", ROUTE_LOGOUT)?
-    add_read_route(mut b, mut ids, "/account", ROUTE_ACCOUNT)?
-    add_read_route(mut b, mut ids, "/api/health", ROUTE_HEALTH)?
-    add_read_route(mut b, mut ids, "/api/suggest", ROUTE_SUGGEST)?
-    add_read_route(mut b, mut ids, "/api/session", ROUTE_SESSION)?
-    add_read_route(mut b, mut ids, "/api/stock/{part}", ROUTE_STOCK)?
-    add_read_route(mut b, mut ids, "/cad/{file}", ROUTE_CAD)?
-    add_read_route(mut b, mut ids, "/img/sku/{file}", ROUTE_SKU_IMG)?
-    add_read_route(mut b, mut ids, "/og/home.png", ROUTE_OG)?
-    add_read_route(mut b, mut ids, "/og/p/{part}", ROUTE_OG)?
-    add_read_route(mut b, mut ids, "/og/c/{cat}", ROUTE_OG)?
-    add_read_route(mut b, mut ids, "/og/c/{cat}/{sub}", ROUTE_OG)?
-    add_read_route(mut b, mut ids, "/kiosk", ROUTE_KIOSK)?
-    add_read_route(mut b, mut ids, "/kiosk.css", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/kiosk.svg", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/cad3d.wasm", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/diner.wasm", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/diner-models.txt", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/diner-models.license.txt", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/favicon.svg", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/robots.txt", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/sitemap.xml", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/img/{name}", ROUTE_STATIC)?
-    add_read_route(mut b, mut ids, "/fonts/{name}", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/account", ROUTE_ACCOUNT)?
+    add_route(mut b, mut ids, http.Method.Get, "/api/health", ROUTE_HEALTH)?
+    add_route(mut b, mut ids, http.Method.Get, "/api/suggest", ROUTE_SUGGEST)?
+    add_route(mut b, mut ids, http.Method.Get, "/api/session", ROUTE_SESSION)?
+    add_route(mut b, mut ids, http.Method.Get, "/api/stock/{part}", ROUTE_STOCK)?
+    add_route(mut b, mut ids, http.Method.Get, "/cad/{file}", ROUTE_CAD)?
+    add_route(mut b, mut ids, http.Method.Get, "/img/sku/{file}", ROUTE_SKU_IMG)?
+    add_route(mut b, mut ids, http.Method.Get, "/og/home.png", ROUTE_OG)?
+    add_route(mut b, mut ids, http.Method.Get, "/og/p/{part}", ROUTE_OG)?
+    add_route(mut b, mut ids, http.Method.Get, "/og/c/{cat}", ROUTE_OG)?
+    add_route(mut b, mut ids, http.Method.Get, "/og/c/{cat}/{sub}", ROUTE_OG)?
+    add_route(mut b, mut ids, http.Method.Get, "/kiosk", ROUTE_KIOSK)?
+    add_route(mut b, mut ids, http.Method.Get, "/kiosk.css", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/kiosk.svg", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/nav.js", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/js/{name}", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/cad3d.wasm", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/diner.wasm", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/diner-models.txt", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/diner-models.license.txt", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/favicon.svg", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/robots.txt", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/sitemap.xml", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/img/{name}", ROUTE_STATIC)?
+    add_route(mut b, mut ids, http.Method.Get, "/fonts/{name}", ROUTE_STATIC)?
     let router = b.compile()?
     (router, ids)
 }
