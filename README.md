@@ -61,12 +61,29 @@ The NextFaster column comes from its README and source code, read in December 20
 
 ## How it works
 
-- **Catalog.** `bsqlite` stores the SKUs. At startup the server loads them into compact in-memory columns, which answer searches and filters. Add `mode=db` to a subcategory or product URL to query the database instead. Text search and sorting by size or length always use memory.
-- **Pages.** Home and category pages are built ahead of time. Subcategory, search and product pages are rendered on request and kept in a small in-memory cache. They are the same for everyone, so a CDN can cache them. `public/nav.js` then fills in the cart count and account name, preloads links and swaps page content without a full reload. Scripts have a version in their address, so browsers keep them until a deploy changes them. The stylesheet is part of every full page, so a first visit does not wait for a second request.
+- **Database.** One SQLite file holds everything: SKUs, accounts, carts, orders and sales. `bsqlite`, a SQLite engine written in Blood, runs inside the server process and has one connection. The file is in WAL mode with `synchronous = NORMAL`, so a write does not wait for the disk. The price is that a power cut can lose the last few writes.
+- **Product index.** At startup the server copies what search and filters need into compact in-memory columns, about 29 MB. Names such as materials and sizes are stored once and SKUs refer to them by number. SKUs don't change while the server runs, so the copy can't go stale. Stock, carts and orders do change, and always come from the database. Add `mode=db` to a subcategory or product URL to query the database instead of the index. Text search and sorting by size or length always use the index.
+- **Pages.** Home and category pages are built ahead of time. Subcategory, search and product pages are rendered on request and kept in a small in-memory cache. They are the same for everyone, so a CDN can cache them. The stylesheet is part of every full page, so a first visit does not wait for a second request. Scripts have a version in their address, so browsers keep them until a deploy changes them.
+- **Navigation.** `public/nav.js` fills in the cart count and account name, which cached pages leave out. It fetches a link's page when the pointer or the keyboard reaches it, and the first dozen category links as they scroll into view. It opens links when the mouse button goes down, and replaces only the main part of the page.
 - **Orders.** Checkout runs in one transaction: it saves the order, empties the cart and lowers the simulated stock. Stock refills every day at midnight UTC.
 - **3D viewer.** A WebAssembly module written in Blood, loaded only when the pointer or the keyboard reaches the 3D tab. The part's 3 KB model is fetched with the page. The 2D drawing stays in place until the first 3D frame is ready.
 - **Looks.** Colors come from McMaster-Carr's stylesheet. Their typefaces are licensed, so your system's Helvetica or Arial stands in for the text, and a squeezed [Jost](https://indestructibletype.com/Jost.html) for the logo and menu.
-- **There is an Easter egg.** It is in `blood/diner`, but finding it on the site is more fun. The site can't remember its own name, and it helps to be patient with it. Its people and cars are [free models](public/diner-models.license.txt) made by others.
+- **There is an Easter egg.** Finding it on the site is more fun than reading about it. The site can't remember its own name, and it helps to be patient with it.
+
+<details>
+<summary>How the Easter egg works (spoilers)</summary>
+
+Clicking the logo enough times opens `/kiosk`, a self-order screen in a fast-food restaurant. The restaurant is a 3D game you can walk around in.
+
+- **The game** is `blood/diner`, compiled to WebAssembly and mounted as a blood-web island. For every frame it reads the input, moves everyone, and sends a list of drawing commands to WebGL2. It downloads only for someone about to reach the kiosk. The kiosk works without it, and a computer that draws too slowly never shows it.
+- **The kiosk is ordinary HTML**, on top of the canvas and not in it. The game measures where the page's screen is, and puts the camera where a modelled kiosk fits around it. When you walk away, it works out for every frame where the modelled screen is, moves and shrinks the HTML to match with a CSS transform, and fades it into a picture of the same menu. Coming back does the reverse. The order card and the buttons in the game are HTML too, drawn by the island.
+- **The room is made by code** when it opens: furniture, food, signs, sounds, and a map of the light on the floor. The shaders are GLSL. They draw the reflections by drawing the room a second time, upside down, under a half see-through floor.
+- **The people and cars** are [free models](public/diner-models.license.txt) made by others. `scripts/models` packs them into a text file and a picture. A person is a mesh on 22 bones. The game blends recorded movements, adds sips and glances, and the graphics card bends the mesh.
+- **`public/js/diner.js`** does what blood-web has no commands for: the depth buffer, locking the pointer, telling two thumbs apart, and loading the photos of the models.
+
+</details>
+
+The server, the pages, the database and both 3D modules are written in Blood. The exceptions are `public/nav.js`, `public/js/diner.js`, blood-web's own browser scripts, the styles and the shaders. TypeScript is only used for deployment and browser tests, and Python for making assets.
 
 | Path | Contents |
 | --- | --- |
