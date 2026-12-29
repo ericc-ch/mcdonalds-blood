@@ -716,13 +716,7 @@ pub fn load_cart_lines(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid:
         if load_live_sku_by_part(mut db, idx, part) is .Some((_, s)) {
             let cat = idx.cats[s.cat_idx.to_u64()]
             let sub = idx.subs[s.sub_idx.to_u64()]
-            let unit_c = if qty >= 10u32 {
-                (s.price_cents * 85u32) / 100u32
-            } else if qty >= 5u32 {
-                (s.price_cents * 92u32) / 100u32
-            } else {
-                s.price_cents
-            }
+            let unit_c = catalog.volume_price(s.price_cents, qty)
             out.push(catalog.CartLine {
                 part_number: s.part_number.clone(),
                 title: s.title.clone(),
@@ -760,7 +754,7 @@ pub fn create_order(
     let shipping = catalog.shipping_for(subtotal)
     let tax = catalog.tax_for(subtotal)
     let total = subtotal + shipping + tax
-    let created = "Same-Day Dispatch"
+    let created = std.time.format_date(std.time.civil_from_days(today))
 
     try {
         let ord = db.transaction({ mut tx =>

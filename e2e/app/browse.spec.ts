@@ -1,4 +1,4 @@
-import { cartCount, expect, expectNoReload, follow, markDocument, PART, SCREWS, test } from "./helpers";
+import { addToCart, cartCount, cents, expect, expectNoReload, follow, hold, markDocument, PART, rows, SCREWS, test } from "./helpers";
 
 test("clicking through the catalog swaps pages without a reload", async ({ page }) => {
   await page.goto("/");
@@ -40,6 +40,21 @@ test("back and forward restore the page and the scroll position", async ({ page 
   await expect(page.locator(".pdp-part-no")).toContainText(part);
 });
 
+test("the last link clicked wins, even when an earlier page is slower", async ({ page }) => {
+  const release = await hold(page, /\/c\/fasteners/); // first, because the page preloads its links
+  await page.goto("/");
+  await markDocument(page);
+  const slow = page.waitForResponse(/\/c\/fasteners/);
+  await page.locator('#app-main a[href="/c/fasteners"]').first().click();
+  await follow(page, page.getByRole("link", { name: "Quick Order", exact: true }));
+  release();
+  await (await slow).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(page).toHaveURL("/quick-order");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Bulk Quick Order/);
+  await expectNoReload(page);
+});
+
 test("every category and subcategory lists products", async ({ request }) => {
   const links = (html: string, pattern: RegExp) => [...new Set([...html.matchAll(pattern)].map((m) => m[1]!))];
   const categories = links(await (await request.get("/")).text(), /href="(\/c\/[^"/]+)"/g);
@@ -54,6 +69,16 @@ test("every category and subcategory lists products", async ({ request }) => {
     subcategories += subs.length;
   }
   expect(subcategories).toBe(48);
+});
+
+test("a starting price is the lowest price", async ({ page }) => {
+  for (const category of ["fasteners", "raw-materials"]) {
+    await page.goto(`/c/${category}`);
+    const card = page.locator(`#app-main a[href^="/c/${category}/"]`).filter({ hasText: "From $" }).first();
+    const from = cents((await card.innerText()).match(/From (\S+)/)![1]!);
+    await page.goto(`${await card.getAttribute("href")}?sort=price_asc`);
+    expect((await rows(page))[0]!.price, category).toBe(from);
+  }
 });
 
 test("every link on every kind of page works", async ({ page, request }) => {
@@ -122,9 +147,40 @@ test.describe("without JavaScript", () => {
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("pages fit the screen", async ({ page }) => {
-    for (const path of ["/", "/c/fasteners", SCREWS, `/p/${PART}`, "/quick-order", "/cart", "/login"]) {
+    const expectToFit = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), page.url()).toBeLessThanOrEqual(390);
+    await addToCart(page, "91251A110", 1000); // sells out, so not a part that other tests rely on
+    for (const path of ["/", "/c/fasteners", SCREWS, "/s?q=m6", `/p/${PART}`, "/quick-order", "/login", "/register", "/cart"]) {
       await page.goto(path);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
+      await expectToFit();
     }
+    await expect(page.getByRole("button", { name: "Remove" })).toBeInViewport({ ratio: 1 });
+    await page.getByLabel(/^Attention/).fill("Ada Lovelace");
+    await page.getByLabel("Shipping Address").fill("1 Test St, Beverly Hills, CA 90210");
+    await page.getByRole("button", { name: /^Place Demo Order/ }).click();
+    await expect(page).toHaveURL(/\/orders\/MC-/);
+    await expectToFit();
+    await page.goto("/orders");
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expectToFit();
+  });
+
+  test("search, menu and cart are in reach", async ({ page }) => {
+    await page.goto(SCREWS);
+    await expect(page.locator(".spec-row").first()).toBeInViewport();
+    // A trial click fails if something else covers the element.
+    for (const name of ["Catalog", "Quick Order", "Orders", "Sign In", /^Order \d+$/])
+      await page.locator(".topbar").getByRole("link", { name, exact: true }).click({ trial: true });
+    await page.getByLabel(/^Search catalog/).pressSequentially("ball bear");
+    await expect(page.locator("#search-suggest .suggest-item").first()).toBeInViewport({ ratio: 1 });
+  });
+
+  test("filters unfold", async ({ page }) => {
+    await page.goto(SCREWS);
+    const brass = page.locator(".facet-item", { hasText: "Brass" });
+    await expect(brass).toBeHidden();
+    await page.getByLabel("Show filters").check();
+    await follow(page, brass);
+    await expect(page).toHaveURL(`${SCREWS}?mat=Brass`);
   });
 });

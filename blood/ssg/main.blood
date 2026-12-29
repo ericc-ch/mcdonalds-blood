@@ -1,5 +1,5 @@
 /// Static site generator using `blood-web` (`web_build.Site`) for the McDonnell home page
-/// and all 12 static category hub pages at 1,000,000-SKU catalog scale (<20ms build via summary index).
+/// and all 12 static category hub pages at 1,000,000-SKU catalog scale.
 namespace ssg
 
 priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
@@ -9,7 +9,8 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
     let cats = catalog.build_categories()
     let subs = catalog.build_subcategories()
     let dicts = catalog.build_catalog_dicts()
-    let idx = catalog.CatalogIndex.build_summary_only(move cats, move subs, move dicts)
+    let cols = catalog.generate_compact_catalog(subs, dicts)
+    let idx = catalog.CatalogIndex.from_compact(move cats, move subs, move dicts, move cols)
 
     let site = web_build.Site.new(out_dir)
     site.origin = std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000"

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { cents, expect, follow, OTHER_PART, PART, rows, SCREWS, test, total } from "./helpers";
+import { cents, expect, follow, hold, OTHER_PART, PART, rows, SCREWS, test, total } from "./helpers";
 
 test("the product page agrees with the parts table", async ({ page }) => {
   await page.goto(`/s?q=${PART}`);
@@ -14,7 +14,7 @@ test("volume prices are 8% and 15% off", async ({ page }) => {
   await page.goto(`/p/${PART}`);
   const price = cents(await page.locator(".buy-price").innerText());
   const tiers = (await page.locator(".vol-table .num-col").allInnerTexts()).map(cents);
-  expect(tiers).toEqual([price, Math.floor(price * 0.92), Math.floor(price * 0.85)]);
+  expect(tiers).toEqual([price, Math.round((price * 92) / 100), Math.round((price * 85) / 100)]);
 });
 
 test("a ZIP code picks the nearest warehouse and is remembered", async ({ page }) => {
@@ -28,6 +28,21 @@ test("a ZIP code picks the nearest warehouse and is remembered", async ({ page }
   await page.goto(`/p/${OTHER_PART}`);
   await expect(page.getByLabel("Destination US ZIP code")).toHaveValue("90210");
   await expect(page.locator("#wh-eta-line")).toContainText("Santa Fe Springs, CA");
+});
+
+test("a slow first stock answer does not undo a ZIP code", async ({ page }) => {
+  const release = await hold(page, /\/api\/stock\/\w+$/);
+  await page.goto(`/p/${PART}`);
+  const zip = page.getByLabel("Destination US ZIP code");
+  await zip.fill("90210");
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.locator(".wh-row--nearest")).toContainText("Santa Fe Springs, CA");
+  const late = page.waitForResponse(/\/api\/stock\/\w+$/);
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(page.locator(".wh-row--nearest")).toContainText("Santa Fe Springs, CA");
+  await expect(zip).toHaveValue("90210");
 });
 
 test("the drawing, related parts and shortcuts work", async ({ page }) => {
@@ -46,6 +61,7 @@ test("the drawing, related parts and shortcuts work", async ({ page }) => {
   await expect(page.locator("#bom-textarea")).toHaveValue(`${PART}, 1`);
 
   await page.goto(`/p/${PART}`);
+  for (const text of await page.locator(".related-card__name").allInnerTexts()) expect(text).toContain("#6-32");
   const related = page.locator(".related-card").first();
   const part = await related.locator(".part-link").innerText();
   await follow(page, related);

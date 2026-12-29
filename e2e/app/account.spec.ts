@@ -105,7 +105,8 @@ test.describe("orders", () => {
     const url = page.url();
     const code = url.split("/").pop()!;
     const receipt = page.locator(".receipt-card");
-    for (const text of ["PO #: PO-77", "<b>Ada</b> & Co", "90210", "Next-Day Air AM", "Corporate Card ending 4242", PART, OTHER_PART]) {
+    const today = new Date().toISOString().slice(0, 10);
+    for (const text of [`Placed ${today}`, "PO #: PO-77", "<b>Ada</b> & Co", "90210", "Next-Day Air AM", "Corporate Card ending 4242", PART, OTHER_PART]) {
       await expect(receipt).toContainText(text);
     }
     const totals = await receipt.locator(".receipt-totals > div").allInnerTexts();
@@ -115,6 +116,7 @@ test.describe("orders", () => {
     await page.goto("/orders");
     const row = page.locator("tbody tr").filter({ hasText: code });
     await expect(row).toContainText("PO-77");
+    await expect(row).toContainText(today);
     expect(cents(await row.locator(".price-cell").innerText())).toBe(total);
     await page.goto("/account");
     await expect(page.getByText("1 completed order(s)")).toBeVisible();

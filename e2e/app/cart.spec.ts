@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addToCart, cartCount, cents, expect, expectNoReload, markDocument, OTHER_PART, PART, SCREWS, test } from "./helpers";
+import { addToCart, cartCount, cents, expect, expectNoReload, hold, markDocument, OTHER_PART, PART, SCREWS, test } from "./helpers";
 
 const line = (page: Page, part: string) => page.locator("tbody tr").filter({ has: page.getByRole("link", { name: part, exact: true }) });
 const summary = async (page: Page) => {
@@ -43,6 +43,16 @@ test("quantities can be changed, removed and cleared", async ({ page }) => {
   await expect(cartCount(page)).toHaveText("0");
 });
 
+test("a slow session answer does not reset the cart count", async ({ page }) => {
+  const release = await hold(page, /\/api\/session/);
+  await addToCart(page, PART, 3);
+  const late = page.waitForResponse(/\/api\/session/);
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(cartCount(page)).toHaveText("3");
+});
+
 test("volume discounts, shipping and tax add up", async ({ page }) => {
   await page.goto(`/p/${PART}`);
   const list = cents(await page.locator(".buy-price").innerText());
@@ -54,20 +64,20 @@ test("volume discounts, shipping and tax add up", async ({ page }) => {
     await line(page, PART).getByRole("button", { name: "Update" }).click();
     await expect(page.locator(".summary-list dt").first()).toHaveText(`Subtotal (${packs} packs)`);
 
-    const unit = Math.floor((list * percent) / 100);
+    const unit = Math.round((list * percent) / 100);
     const subtotal = unit * packs;
     const shipping = subtotal >= 150_00 ? 0 : 9_95;
-    const tax = Math.floor((subtotal * 7) / 100);
+    const tax = Math.round((subtotal * 7) / 100);
     expect(await summary(page), `${packs} packs`).toEqual({ subtotal, shipping, tax, total: subtotal + shipping + tax });
   }
 });
 
 test("a pasted parts list goes into the cart, and unknown parts are named", async ({ page }) => {
   await page.goto("/quick-order");
-  await page.locator("#bom-textarea").fill(`${PART}, 5\n${OTHER_PART.toLowerCase()}\t2\nNOPE-1, 3\n\n91251A104;4`);
+  await page.locator("#bom-textarea").fill(`${PART}, 5\n${OTHER_PART.toLowerCase()}\t2\nNOPE-1, 3\n\n91251A104;4\n91251A105, abc`);
   await page.getByRole("button", { name: "Add All to Order" }).click();
   await expect(page.locator(".alert-box")).toContainText("Added 3 line item(s)");
-  await expect(page.locator(".alert-box")).toContainText("NOPE-1");
+  await expect(page.locator(".alert-box")).toContainText("NOPE-1 × 3, 91251A105 × abc");
   await expect(cartCount(page)).toHaveText("11");
   await page.getByRole("link", { name: /Review Order/ }).click();
   await expect(page.getByLabel(`Update quantity for ${PART}`)).toHaveValue("5");

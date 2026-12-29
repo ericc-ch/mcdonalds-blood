@@ -81,8 +81,6 @@ struct TokenMask {
     any_spb: Vec<bool>
     part_sub: i16
     part_num_prefix: str
-    use_mm: bool
-    target_mm: u32
     has_sub: bool
     has_mat: bool
     has_fin: bool
@@ -92,15 +90,10 @@ struct TokenMask {
     has_spb: bool
 }
 
-priv fn push_unique_u16(mut dst: Vec<u16>, id: u16, cap: u64) {
-    if dst.len() >= cap { return }
+priv fn push_unique_u16(mut dst: Vec<u16>, id: u16) {
     if !dst.contains(id) {
         dst.push(id)
     }
-}
-
-priv fn abs_diff_u32(a: u32, b: u32) -> u32 {
-    if a >= b { a - b } else { b - a }
 }
 
 priv fn build_lower_vec(src: [str]) -> Vec<str> {
@@ -111,108 +104,7 @@ priv fn build_lower_vec(src: [str]) -> Vec<str> {
     out
 }
 
-/// Fast summary-only index (<1 ms, 0 SKU rows) used by `blood/ssg` for static `/` and `/c/{cat}` hubs.
-pub fn CatalogIndex.build_summary_only(move cats: Vec<Category>, move subs: Vec<Subcategory>, move dicts: CatalogDicts) -> CatalogIndex {
-    let cat_by_slug: std.Map<str, u16> = std.Map.with_capacity<str, u16>(cats.len())
-    let sub_by_slug: std.Map<str, u16> = std.Map.with_capacity<str, u16>(subs.len())
-    let prefix_to_sub: std.Map<str, u16> = std.Map.with_capacity<str, u16>(subs.len())
-    let cat_subs: Vec<Vec<u16>> = Vec.with_capacity<Vec<u16>>(cats.len())
-    for i in 0u64..cats.len() {
-        cat_by_slug.insert(cats[i].slug.clone(), cats[i].idx)
-        cat_subs.push([])
-    }
-
-    let sub_ranges = Vec.filled<(u32, u32)>(subs.len(), (0u32, 0u32))
-    let cat_ranges = Vec.filled<(u32, u32)>(cats.len(), (0u32, 0u32))
-    let sub_min_price: Vec<u32> = Vec.with_capacity<u32>(subs.len())
-    let sub_search_lower: Vec<str> = Vec.with_capacity<str>(subs.len())
-    let sub_domains: Vec<SubFacetDomain> = Vec.with_capacity<SubFacetDomain>(subs.len())
-
-    let cursor: u32 = 0u32
-    for i in 0u64..subs.len() {
-        let sub = subs[i]
-        let cat = cats[sub.cat_idx.to_u64()]
-        sub_by_slug.insert(sub.slug.clone(), sub.idx)
-        prefix_to_sub.insert(std.text.ascii_upper_str(sub.part_prefix), sub.idx)
-        cat_subs[sub.cat_idx.to_u64()].push(sub.idx)
-
-        let cnt = sub_sku_count(sub.idx)
-        sub_ranges[i] = (cursor, cursor + cnt)
-        let (cs, ce) = cat_ranges[sub.cat_idx.to_u64()]
-        if ce == 0u32 && cs == 0u32 && (i == 0u64 || subs[i - 1u64].cat_idx != sub.cat_idx) {
-            cat_ranges[sub.cat_idx.to_u64()] = (cursor, cursor + cnt)
-        } else {
-            cat_ranges[sub.cat_idx.to_u64()] = (cs, cursor + cnt)
-        }
-        cursor = cursor + cnt
-
-        sub_min_price.push(sub_first_price_cents(sub, dicts))
-        sub_search_lower.push(std.text.ascii_lower_str("${cat.name} ${sub.name} ${sub.part_prefix}"))
-        sub_domains.push(SubFacetDomain { mat_ids: [], size_ids: [], spec_a_ids: [], fin_ids: [] })
-    }
-
-    let mat_lower = build_lower_vec(dicts.mat_names)
-    let fin_lower = build_lower_vec(dicts.fin_names)
-    let size_lower: Vec<str> = Vec.with_capacity<str>(dicts.size_names.len())
-    for i in 0u64..dicts.size_names.len() {
-        size_lower.push(std.text.ascii_lower_str("${dicts.size_names[i]} ${dicts.size_aliases[i]}"))
-    }
-    let len_lower: Vec<str> = Vec.with_capacity<str>(dicts.len_names.len())
-    for i in 0u64..dicts.len_names.len() {
-        len_lower.push(std.text.ascii_lower_str("${dicts.len_names[i]} ${dicts.len_aliases[i]}"))
-    }
-    let spec_a_lower = build_lower_vec(dicts.spec_a_names)
-    let spec_b_lower = build_lower_vec(dicts.spec_b_names)
-
-    CatalogIndex {
-        cats: cats,
-        subs: subs,
-        total_skus: cursor,
-        cat_by_slug: cat_by_slug,
-        sub_by_slug: sub_by_slug,
-        prefix_to_sub: prefix_to_sub,
-        sub_ranges: sub_ranges,
-        cat_ranges: cat_ranges,
-        cat_subs: cat_subs,
-        sub_min_price: sub_min_price,
-        mat_names: dicts.mat_names,
-        mat_by_name: dicts.mat_by_name,
-        fin_names: dicts.fin_names,
-        fin_by_name: dicts.fin_by_name,
-        size_names: dicts.size_names,
-        size_mm: dicts.size_mm,
-        size_aliases: dicts.size_aliases,
-        size_by_name: dicts.size_by_name,
-        len_names: dicts.len_names,
-        len_mm: dicts.len_mm,
-        len_aliases: dicts.len_aliases,
-        spec_a_names: dicts.spec_a_names,
-        spec_a_by_name: dicts.spec_a_by_name,
-        spec_b_names: dicts.spec_b_names,
-        sub_search_lower: sub_search_lower,
-        mat_lower: mat_lower,
-        fin_lower: fin_lower,
-        size_lower: size_lower,
-        len_lower: len_lower,
-        spec_a_lower: spec_a_lower,
-        spec_b_lower: spec_b_lower,
-        sku_sub: [],
-        sku_sys: [],
-        sku_mat: [],
-        sku_fin: [],
-        sku_size: [],
-        sku_len: [],
-        sku_spec_a: [],
-        sku_spec_b: [],
-        sku_pack: [],
-        sku_price: [],
-        sku_flags: [],
-        sku_part_num: [],
-        sub_domains: sub_domains,
-    }
-}
-
-/// Builds the full 1,000,000-SKU compact columnar index from integer SoA columns loaded out of `bsqlite`.
+/// Builds the full 1,000,000-SKU compact columnar index from integer SoA columns.
 pub fn CatalogIndex.from_compact(
     move cats: Vec<Category>,
     move subs: Vec<Subcategory>,
@@ -254,17 +146,17 @@ pub fn CatalogIndex.from_compact(
         let ci = subs[si].cat_idx.to_u64()
         let min_p = cols.sku_price[i]
 
-        // Scan first 512 items of subcategory to collect complete facet domain, then jump to end of contiguous block
+        // The attributes repeat well within 512 items, so those give the complete facet domain
         let j = i
-        let dom_lim = std.num.min(i + 512u64, n)
+        let dom_lim = i + 512u64
         while j < n && cols.sku_sub[j].to_u64() == si {
             if j < dom_lim {
-                push_unique_u16(mut sub_domains[si].mat_ids, cols.sku_mat[j], 12u64)
-                push_unique_u16(mut sub_domains[si].size_ids, cols.sku_size[j], 16u64)
-                push_unique_u16(mut sub_domains[si].spec_a_ids, cols.sku_spec_a[j], 10u64)
-                push_unique_u16(mut sub_domains[si].fin_ids, cols.sku_fin[j], 8u64)
-                if cols.sku_price[j] < min_p { min_p = cols.sku_price[j] }
+                push_unique_u16(mut sub_domains[si].mat_ids, cols.sku_mat[j])
+                push_unique_u16(mut sub_domains[si].size_ids, cols.sku_size[j])
+                push_unique_u16(mut sub_domains[si].spec_a_ids, cols.sku_spec_a[j])
+                push_unique_u16(mut sub_domains[si].fin_ids, cols.sku_fin[j])
             }
+            if cols.sku_price[j] < min_p { min_p = cols.sku_price[j] }
             j = j + 1u64
         }
         let end = j.to_u32()
@@ -450,12 +342,11 @@ pub fn parse_search_query(idx: CatalogIndex, raw: str) -> ParsedSearch {
             tokens: [],
             exact_part: "",
             unit_hint: "",
-            target_mm_x100: 0u32,
             want_system: "",
         }
     }
     let lower = std.text.ascii_lower_str(trimmed)
-    let tokens = std.text.split_whitespace(std.text.replace(lower, ",", " "))
+    let tokens = std.text.split_whitespace(std.text.replace(std.text.replace(lower, ",", " "), " mm", "mm"))
 
     let exact_part = ""
     if tokens.len() == 1u64 {
@@ -464,70 +355,20 @@ pub fn parse_search_query(idx: CatalogIndex, raw: str) -> ParsedSearch {
         }
     }
 
-    let target_mm: u32 = 0u32
     let unit_hint = ""
     let want_sys = ""
-
+    let known = measurements()
     for i in 0u64..tokens.len() {
         let t = tokens[i]
         if t == "metric" {
             want_sys = "Metric"
         } else if t == "inch" || t == "imperial" || t == "sae" {
             want_sys = "Inch"
-        } else if t == "1/8" || t == "1/8\"" || t == "0.125" || t == "0.125\"" {
-            target_mm = 318u32
-            unit_hint = "1/8\" (0.125\" / 3.18 mm)"
-        } else if t == "3/16" || t == "3/16\"" || t == "0.1875" {
-            target_mm = 476u32
-            unit_hint = "3/16\" (0.1875\" / 4.76 mm)"
-        } else if t == "1/4" || t == "1/4\"" || t == "1/4-20" || t == "1/4\"-20" || t == "0.25" || t == "0.250" || t == "0.25\"" {
-            target_mm = 635u32
-            unit_hint = "1/4\" (0.250\" / 6.35 mm)"
-        } else if t == "5/16" || t == "5/16\"" || t == "5/16-18" || t == "0.3125" {
-            target_mm = 794u32
-            unit_hint = "5/16\" (0.3125\" / 7.94 mm)"
-        } else if t == "3/8" || t == "3/8\"" || t == "3/8-16" || t == "0.375" || t == "0.375\"" {
-            target_mm = 953u32
-            unit_hint = "3/8\" (0.375\" / 9.53 mm)"
-        } else if t == "1/2" || t == "1/2\"" || t == "1/2-13" || t == "0.5" || t == "0.50" || t == "0.500" || t == "0.5\"" {
-            target_mm = 1270u32
-            unit_hint = "1/2\" (0.500\" / 12.70 mm)"
-        } else if t == "5/8" || t == "5/8\"" || t == "5/8-11" || t == "0.625" {
-            target_mm = 1588u32
-            unit_hint = "5/8\" (0.625\" / 15.88 mm)"
-        } else if t == "3/4" || t == "3/4\"" || t == "0.75" || t == "0.750" {
-            target_mm = 1905u32
-            unit_hint = "3/4\" (0.750\" / 19.05 mm)"
-        } else if t == "1\"" || t == "1in" || t == "25.4mm" {
-            target_mm = 2540u32
-            unit_hint = "1\" (25.40 mm)"
-        } else if t == "m3" || t == "3mm" {
-            target_mm = 300u32
-            unit_hint = "M3 / 3 mm (0.118\")"
-        } else if t == "m4" || t == "4mm" {
-            target_mm = 400u32
-            unit_hint = "M4 / 4 mm (0.157\")"
-        } else if t == "m5" || t == "5mm" {
-            target_mm = 500u32
-            unit_hint = "M5 / 5 mm (0.197\")"
-        } else if t == "m6" || t == "6mm" {
-            target_mm = 600u32
-            unit_hint = "M6 / 6 mm (0.236\")"
-        } else if t == "m8" || t == "8mm" {
-            target_mm = 800u32
-            unit_hint = "M8 / 8 mm (0.315\")"
-        } else if t == "m10" || t == "10mm" {
-            target_mm = 1000u32
-            unit_hint = "M10 / 10 mm (0.394\")"
-        } else if t == "m12" || t == "12mm" {
-            target_mm = 1200u32
-            unit_hint = "M12 / 12 mm (0.472\")"
-        } else if t == "m16" || t == "16mm" {
-            target_mm = 1600u32
-            unit_hint = "M16 / 16 mm (0.630\")"
-        } else if t == "m20" || t == "20mm" {
-            target_mm = 2000u32
-            unit_hint = "M20 / 20 mm (0.787\")"
+        } else {
+            let word = dimension_word(t)
+            for m in known {
+                if has_word(m.words, word) || has_word(m.thread_words, word) { unit_hint = m.hint.clone() }
+            }
         }
     }
 
@@ -536,26 +377,56 @@ pub fn parse_search_query(idx: CatalogIndex, raw: str) -> ParsedSearch {
         tokens: tokens,
         exact_part: exact_part,
         unit_hint: unit_hint,
-        target_mm_x100: target_mm,
         want_system: want_sys,
     }
 }
 
-priv fn is_unit_token(t: str) -> bool {
-    t == "1/8" || t == "1/8\"" || t == "0.125" || t == "0.125\"" ||
-    t == "3/16" || t == "3/16\"" || t == "0.1875" ||
-    t == "1/4" || t == "1/4\"" || t == "0.25" || t == "0.250" || t == "0.25\"" ||
-    t == "5/16" || t == "5/16\"" || t == "0.3125" ||
-    t == "3/8" || t == "3/8\"" || t == "0.375" || t == "0.375\"" ||
-    t == "1/2" || t == "1/2\"" || t == "0.5" || t == "0.50" || t == "0.500" || t == "0.5\"" ||
-    t == "5/8" || t == "5/8\"" || t == "0.625" ||
-    t == "3/4" || t == "3/4\"" || t == "0.75" || t == "0.750" ||
-    t == "1\"" || t == "1in" || t == "25.4mm" ||
-    t == "3mm" || t == "4mm" || t == "5mm" || t == "6mm" || t == "8mm" ||
-    t == "10mm" || t == "12mm" || t == "16mm" || t == "20mm"
+/// A dimension that search explains to the visitor in both units.
+struct Measurement {
+    words: str
+    /// Threads of this diameter. They name a size, never a length.
+    thread_words: str
+    mm_x100: u32
+    hint: str
 }
 
-priv fn compile_token_mask(idx: CatalogIndex, tok: str, target_mm: u32) -> TokenMask {
+priv fn measurements() -> Vec<Measurement> {
+    [
+        Measurement { words: "1/8 0.125", thread_words: "", mm_x100: 318u32, hint: "1/8\" (0.125\" / 3.18 mm)" },
+        Measurement { words: "3/16 0.1875", thread_words: "", mm_x100: 476u32, hint: "3/16\" (0.1875\" / 4.76 mm)" },
+        Measurement { words: "1/4 0.25 0.250", thread_words: "1/4-20 1/4\"-20", mm_x100: 635u32, hint: "1/4\" (0.250\" / 6.35 mm)" },
+        Measurement { words: "5/16 0.3125", thread_words: "5/16-18 5/16\"-18", mm_x100: 794u32, hint: "5/16\" (0.3125\" / 7.94 mm)" },
+        Measurement { words: "3/8 0.375", thread_words: "3/8-16 3/8\"-16", mm_x100: 953u32, hint: "3/8\" (0.375\" / 9.53 mm)" },
+        Measurement { words: "1/2 0.5 0.50 0.500", thread_words: "1/2-13 1/2\"-13", mm_x100: 1270u32, hint: "1/2\" (0.500\" / 12.70 mm)" },
+        Measurement { words: "5/8 0.625", thread_words: "5/8-11 5/8\"-11", mm_x100: 1588u32, hint: "5/8\" (0.625\" / 15.88 mm)" },
+        Measurement { words: "3/4 0.75 0.750", thread_words: "", mm_x100: 1905u32, hint: "3/4\" (0.750\" / 19.05 mm)" },
+        Measurement { words: "1in 25.4mm", thread_words: "", mm_x100: 2540u32, hint: "1\" (25.40 mm)" },
+        Measurement { words: "3mm", thread_words: "m3", mm_x100: 300u32, hint: "M3 / 3 mm (0.118\")" },
+        Measurement { words: "4mm", thread_words: "m4", mm_x100: 400u32, hint: "M4 / 4 mm (0.157\")" },
+        Measurement { words: "5mm", thread_words: "m5", mm_x100: 500u32, hint: "M5 / 5 mm (0.197\")" },
+        Measurement { words: "6mm", thread_words: "m6", mm_x100: 600u32, hint: "M6 / 6 mm (0.236\")" },
+        Measurement { words: "8mm", thread_words: "m8", mm_x100: 800u32, hint: "M8 / 8 mm (0.315\")" },
+        Measurement { words: "10mm", thread_words: "m10", mm_x100: 1000u32, hint: "M10 / 10 mm (0.394\")" },
+        Measurement { words: "12mm", thread_words: "m12", mm_x100: 1200u32, hint: "M12 / 12 mm (0.472\")" },
+        Measurement { words: "16mm", thread_words: "m16", mm_x100: 1600u32, hint: "M16 / 16 mm (0.630\")" },
+        Measurement { words: "20mm", thread_words: "m20", mm_x100: 2000u32, hint: "M20 / 20 mm (0.787\")" },
+    ]
+}
+
+/// `2"` is written `2in` in the size and length aliases, and `1/4"` is written `1/4`.
+priv fn dimension_word(tok: str) -> str {
+    if !std.text.ends_with(tok, "\"") {
+        return tok.clone()
+    }
+    let bare = tok[0u64..(tok.len() - 1u64)]
+    if (std.num.parse_u32(bare) ?? 0u32) > 0u32 { "${bare}in" } else { bare.clone() }
+}
+
+priv fn has_word(words: str, word: str) -> bool {
+    std.text.contains(" ${words} ", " ${word} ")
+}
+
+priv fn compile_token_mask(idx: CatalogIndex, tok: str) -> TokenMask {
     let any_sub = Vec.filled<bool>(idx.subs.len(), false)
     let any_mat = Vec.filled<bool>(idx.mat_lower.len(), false)
     let any_fin = Vec.filled<bool>(idx.fin_lower.len(), false)
@@ -578,47 +449,68 @@ priv fn compile_token_mask(idx: CatalogIndex, tok: str, target_mm: u32) -> Token
         tok.clone()
     }
 
-    for i in 0u64..idx.sub_search_lower.len() {
-        if std.text.contains(idx.sub_search_lower[i], norm_tok) {
-            any_sub[i] = true
-            has_sub = true
-        }
+    // A token that is a size or a length ("6mm", "m2", "1/4") means only that. As plain text it would also find
+    // 16 mm, M20 and 1-1/4".
+    let word = dimension_word(tok)
+    let mm: u32 = 0u32
+    for m in measurements() {
+        if has_word(m.words, word) { mm = m.mm_x100 }
     }
-    for i in 0u64..idx.mat_lower.len() {
-        if std.text.contains(idx.mat_lower[i], norm_tok) {
-            any_mat[i] = true
-            has_mat = true
-        }
-    }
-    for i in 0u64..idx.fin_lower.len() {
-        if std.text.contains(idx.fin_lower[i], norm_tok) {
-            any_fin[i] = true
-            has_fin = true
-        }
-    }
-    let use_mm = is_unit_token(tok) && target_mm > 0u32
-    for i in 0u64..idx.size_lower.len() {
-        if std.text.contains(idx.size_lower[i], norm_tok) || (use_mm && abs_diff_u32(idx.size_mm[i], target_mm) <= 40u32) {
+    for i in 0u64..idx.size_aliases.len() {
+        if has_word(idx.size_aliases[i], word) || (mm > 0u32 && idx.size_mm[i] == mm) {
             any_sz[i] = true
             has_sz = true
         }
     }
-    for i in 0u64..idx.len_lower.len() {
-        if std.text.contains(idx.len_lower[i], norm_tok) || (use_mm && abs_diff_u32(idx.len_mm[i], target_mm) <= 40u32) {
+    for i in 0u64..idx.len_aliases.len() {
+        if has_word(idx.len_aliases[i], word) || (mm > 0u32 && idx.len_mm[i] == mm) {
             any_len[i] = true
             has_len = true
         }
     }
-    for i in 0u64..idx.spec_a_lower.len() {
-        if std.text.contains(idx.spec_a_lower[i], norm_tok) {
-            any_spa[i] = true
-            has_spa = true
+
+    if !has_sz && !has_len {
+        for i in 0u64..idx.sub_search_lower.len() {
+            if std.text.contains(idx.sub_search_lower[i], norm_tok) {
+                any_sub[i] = true
+                has_sub = true
+            }
         }
-    }
-    for i in 0u64..idx.spec_b_lower.len() {
-        if std.text.contains(idx.spec_b_lower[i], norm_tok) {
-            any_spb[i] = true
-            has_spb = true
+        for i in 0u64..idx.mat_lower.len() {
+            if std.text.contains(idx.mat_lower[i], norm_tok) {
+                any_mat[i] = true
+                has_mat = true
+            }
+        }
+        for i in 0u64..idx.fin_lower.len() {
+            if std.text.contains(idx.fin_lower[i], norm_tok) {
+                any_fin[i] = true
+                has_fin = true
+            }
+        }
+        for i in 0u64..idx.size_lower.len() {
+            if std.text.contains(idx.size_lower[i], norm_tok) {
+                any_sz[i] = true
+                has_sz = true
+            }
+        }
+        for i in 0u64..idx.len_lower.len() {
+            if std.text.contains(idx.len_lower[i], norm_tok) {
+                any_len[i] = true
+                has_len = true
+            }
+        }
+        for i in 0u64..idx.spec_a_lower.len() {
+            if std.text.contains(idx.spec_a_lower[i], norm_tok) {
+                any_spa[i] = true
+                has_spa = true
+            }
+        }
+        for i in 0u64..idx.spec_b_lower.len() {
+            if std.text.contains(idx.spec_b_lower[i], norm_tok) {
+                any_spb[i] = true
+                has_spb = true
+            }
         }
     }
 
@@ -645,8 +537,6 @@ priv fn compile_token_mask(idx: CatalogIndex, tok: str, target_mm: u32) -> Token
         any_spb: any_spb,
         part_sub: part_sub,
         part_num_prefix: part_num_prefix,
-        use_mm: use_mm,
-        target_mm: target_mm,
         has_sub: has_sub,
         has_mat: has_mat,
         has_fin: has_fin,
@@ -769,7 +659,7 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
         for ti in 0u64..parsed.tokens.len() {
             let t = parsed.tokens[ti]
             if t == "metric" || t == "inch" || t == "imperial" || t == "sae" { continue }
-            masks.push(compile_token_mask(idx, t, parsed.target_mm_x100))
+            masks.push(compile_token_mask(idx, t))
         }
     }
 
@@ -830,7 +720,7 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
     let cat_cnt = if !is_sub { Vec.filled<u32>(idx.cats.len(), 0u32) } else { [] }
     let stock_cnt: u32 = 0u32
 
-    let seen_mat_ids: Vec<u16> = []
+    let seen_mat = if is_sub { [] } else { Vec.filled<bool>(idx.mat_names.len(), false) }
     let seen_cat_ids: Vec<u16> = []
     let total_matches: u32 = 0u32
     let streamed_page: Vec<u32> = Vec.with_capacity<u32>(60u64)
@@ -926,8 +816,8 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
                     }
                 }
             } else {
-                if seen_mat_ids.len() < 12u64 { push_unique_u16(mut seen_mat_ids, s_mat, 12u64) }
-                if seen_cat_ids.len() < idx.cats.len() { push_unique_u16(mut seen_cat_ids, cat_id, idx.cats.len()) }
+                seen_mat[s_mat.to_u64()] = true
+                push_unique_u16(mut seen_cat_ids, cat_id)
 
                 if ok_mat && ok_stk {
                     if s_sys == 0u8 { sys_cnt0 = sys_cnt0 + 1u32 } else { sys_cnt1 = sys_cnt1 + 1u32 }
@@ -1081,11 +971,11 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
             }
             facets.push(FacetGroup { key: "fin", title: "Finish / Treatment", options: opts })
         }
-    } else if !seen_mat_ids.is_empty() {
-        let mat_opts: Vec<FacetOption> = Vec.with_capacity<FacetOption>(seen_mat_ids.len())
+    } else if total_matches > 0u32 || !seen_cat_ids.is_empty() {
+        let mat_opts: Vec<FacetOption> = []
         let active_included = false
-        for i in 0u64..seen_mat_ids.len() {
-            let mid = seen_mat_ids[i].to_u64()
+        for mid in 0u64..seen_mat.len() {
+            if !seen_mat[mid] { continue }
             let name = idx.mat_names[mid]
             let is_act = fq.material == name
             if is_act { active_included = true }
@@ -1222,7 +1112,7 @@ pub fn CatalogIndex.suggest(idx: CatalogIndex, raw_q: str, limit: u64) -> Vec<Su
         for ti in 0u64..parsed.tokens.len() {
             let t = parsed.tokens[ti]
             if t == "metric" || t == "inch" || t == "imperial" || t == "sae" { continue }
-            masks.push(compile_token_mask(idx, t, parsed.target_mm_x100))
+            masks.push(compile_token_mask(idx, t))
         }
         let want_sys: u8 = if parsed.want_system == "Inch" {
             0u8
@@ -1281,13 +1171,12 @@ pub fn CatalogIndex.suggest(idx: CatalogIndex, raw_q: str, limit: u64) -> Vec<Su
     out
 }
 
-/// Picks up to 6 compatible/related SKUs (sibling subcategories in same category + same measurement system).
+/// Picks up to 6 compatible/related SKUs of the same size from sibling subcategories.
 pub fn CatalogIndex.related_skus(idx: CatalogIndex, sku_idx: u32) -> Vec<u32> {
     let target_u = sku_idx.to_u64()
     let target_sub = idx.sku_sub[target_u].to_u16()
     let target_cat = idx.subs[target_sub.to_u64()].cat_idx
-    let target_sys = idx.sku_sys[target_u]
-    let target_mm = idx.size_mm[idx.sku_size[target_u].to_u64()]
+    let target_size = idx.sku_size[target_u]
     let sibs = idx.cat_subs[target_cat.to_u64()]
     let out: Vec<u32> = Vec.with_capacity<u32>(6u64)
     for si in 0u64..sibs.len() {
@@ -1301,7 +1190,7 @@ pub fn CatalogIndex.related_skus(idx: CatalogIndex, sku_idx: u32) -> Vec<u32> {
         let scan_end = std.num.min(re, rs + 500u32)
         while cur < scan_end && picked < 2u32 && out.len() < 6u64 {
             let cu = cur.to_u64()
-            if idx.sku_sys[cu] == target_sys && abs_diff_u32(idx.size_mm[idx.sku_size[cu].to_u64()], target_mm) <= 200u32 {
+            if idx.sku_size[cu] == target_size {
                 out.push(cur)
                 picked = picked + 1u32
             }

@@ -582,12 +582,12 @@ priv fn process_bom_lines(mut db: bsqlite.Database, idx: catalog.CatalogIndex, s
         let tokens = std.text.split_whitespace(normalized)
         if tokens.is_empty() { continue }
         let part_raw = tokens[0u64]
-        let qty = if tokens.len() >= 2u64 { parse_u32_or(tokens[1u64], 1u32) } else { 1u32 }
+        let qty = if tokens.len() >= 2u64 { parse_u32_or(tokens[1u64], 0u32) } else { 1u32 }
         if add_cart_item(mut db, idx, sid, part_raw, qty) {
             added.push(std.text.ascii_upper_str(part_raw))
             count = count + 1u32
         } else {
-            missing.push(part_raw.clone())
+            missing.push(if tokens.len() >= 2u64 { "${part_raw} × ${tokens[1u64]}" } else { part_raw.clone() })
         }
     }
     count

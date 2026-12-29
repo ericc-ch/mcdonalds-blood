@@ -103,7 +103,6 @@ pub struct ParsedSearch {
     pub tokens: Vec<str>
     pub exact_part: str
     pub unit_hint: str
-    pub target_mm_x100: u32
     pub want_system: str
 }
 
@@ -258,13 +257,19 @@ pub fn shipping_for(subtotal_cents: u64) -> u64 {
 }
 
 /// Mock flat 7% sales tax.
-pub fn tax_for(subtotal_cents: u64) -> u64 { subtotal_cents * 7u64 / 100u64 }
+pub fn tax_for(subtotal_cents: u64) -> u64 { (subtotal_cents * 7u64 + 50u64) / 100u64 }
+
+/// The price of one pack in an order line of `packs`: 8% off from 5 packs, 15% off from 10.
+pub fn volume_price(price_cents: u32, packs: u32) -> u32 {
+    let percent = if packs >= 10u32 { 85u32 } else if packs >= 5u32 { 92u32 } else { 100u32 }
+    (price_cents * percent + 50u32) / 100u32
+}
 
 pub fn format_unit_price(pack_cents: u32, pack_qty: u32) -> str {
     if pack_qty <= 1u32 {
         return format_price(pack_cents)
     }
-    let each = pack_cents / pack_qty
+    let each = (pack_cents + pack_qty / 2u32) / pack_qty
     format_price(each)
 }
 
@@ -897,18 +902,3 @@ pub fn generate_compact_catalog(subs: [Subcategory], dicts: CatalogDicts) -> Com
     }
 }
 
-/// Computes the deterministic starting price of the first SKU (k = 0) of a subcategory for instant SSG hub cards.
-pub fn sub_first_price_cents(sub: Subcategory, dicts: CatalogDicts) -> u32 {
-    let sizes = sizes_for_cat(sub.cat_idx)
-    let sz_mm = sizes[0u64].mm_x100
-    let len_id = if sizes[0u64].is_metric { 10u64 } else { 0u64 }
-    let len_mm_val = dicts.len_mm[len_id]
-    let pack_qty: u16 = if sub.cat_idx == 0u16 || sub.cat_idx == 6u16 {
-        10u16
-    } else {
-        1u16
-    }
-    let base_cents: u32 = 185u32 + (sub.cat_idx.to_u32()) * 145u32 + (sz_mm / 12u32) + (len_mm_val / 20u32)
-    let mult: u32 = if pack_qty >= 10u16 { 4u32 } else { 1u32 }
-    base_cents * mult
-}

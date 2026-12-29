@@ -105,6 +105,17 @@ export async function follow(page: Page, link: Locator) {
   await page.waitForFunction((el) => !el!.isConnected, old);
 }
 
+/** Holds back requests to `url` until the returned function is called. */
+export async function hold(page: Page, url: RegExp): Promise<() => void> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
 /** Marks the document, so `expectNoReload` can tell a content swap from a page load. */
 export const markDocument = (page: Page) => page.evaluate(() => void ((window as any).marked = true));
 export const expectNoReload = async (page: Page) =>

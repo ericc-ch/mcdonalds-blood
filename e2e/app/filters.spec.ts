@@ -30,6 +30,15 @@ test("each filter shows as many parts as it promises, and only matching ones", a
   }
 });
 
+test("the filters of a page account for every part", async ({ page }) => {
+  await page.goto(SCREWS);
+  const everything = await total(page);
+  for (const title of ["System of Measurement", "Material", "Thread Size", "Head Style", "Finish / Treatment"]) {
+    const counts = await group(page, title).locator(".facet-item__count").allInnerTexts();
+    expect(counts.reduce((sum, count) => sum + Number(count.replaceAll(",", "")), 0), title).toBe(everything);
+  }
+});
+
 test("filters combine, and come off one at a time or all at once", async ({ page }) => {
   await page.goto(SCREWS);
   const everything = await total(page);

@@ -540,6 +540,12 @@ priv fn draw_facet_rail(base_path: str, fq: FilterQuery, res: FilterResult, mut 
                 }
             }
         }
+        // On a phone the filters would push the parts several screens down, so they start folded.
+        v.label { v =>
+            v.class("facet-toggle")
+            v.input { v => v.type_attr("checkbox") }
+            v.text("Show filters")
+        }
 
         for gi in 0u64..res.facets.len() {
             let g = res.facets[gi]
@@ -866,8 +872,8 @@ pub fn draw_search_main(idx: CatalogIndex, fq: FilterQuery, res: FilterResult, m
 pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<web.NoMsg>) {
     let cat = idx.cats[s.cat_idx.to_u64()]
     let sub = idx.subs[s.sub_idx.to_u64()]
-    let tier5 = (s.price_cents * 92u32) / 100u32
-    let tier10 = (s.price_cents * 85u32) / 100u32
+    let tier5 = volume_price(s.price_cents, 5u32)
+    let tier10 = volume_price(s.price_cents, 10u32)
 
     v.div { v =>
         v.class("pdp-wrap")
@@ -1140,7 +1146,7 @@ pub fn draw_quick_order_main(report_opt: Option<QuickOrderReport>, prefill_part:
                         if i > 0u64 { bad.push_str(", ") }
                         bad.push_str(rep.missing_parts[i])
                     }
-                    v.p { v => v.text("Unrecognized part numbers skipped: ${std.text.from_utf8_lossy(bad.view_of())}") }
+                    v.p { v => v.text("Skipped, because the part number or quantity was not recognized: ${std.text.from_utf8_lossy(bad.view_of())}") }
                 }
                 v.a("/cart") { v => v.class("btn-primary"); v.text("Review Order & Checkout →") }
             }
@@ -1431,7 +1437,7 @@ pub fn draw_order_receipt_main(ord: OrderRecord, mut v: web.View<web.NoMsg>) {
         v.class("narrow-wrap")
         v.div { v =>
             v.class("alert-box alert-box--ok")
-            v.p { v => v.class("alert-box__title"); v.text("Order ${ord.order_code} Confirmed — Preparing Same-Day Shipment") }
+            v.p { v => v.class("alert-box__title"); v.text("Order ${ord.order_code} Confirmed") }
             v.p { v => v.text("Persisted in bsqlite order ledger. No real charge was processed (mock checkout).") }
         }
 
@@ -1524,6 +1530,7 @@ pub fn draw_orders_list_main(orders: [OrderRecord], mut v: web.View<web.NoMsg>) 
                 v.thead { v =>
                     v.tr { v =>
                         v.th { v => v.text("Order #") }
+                        v.th { v => v.text("Placed") }
                         v.th { v => v.text("PO #") }
                         v.th { v => v.text("Recipient") }
                         v.th { v => v.text("Shipping") }
@@ -1536,6 +1543,7 @@ pub fn draw_orders_list_main(orders: [OrderRecord], mut v: web.View<web.NoMsg>) 
                         let o = orders[i]
                         v.tr { v =>
                             v.td { v => v.a("/orders/${o.order_code}") { v => v.class("part-link"); v.text(o.order_code) } }
+                            v.td { v => v.class("mono-cell"); v.text(o.created_at) }
                             v.td { v => v.class("mono-cell"); v.text(if o.po_number != "" { o.po_number } else { "—" }) }
                             v.td { v => v.text("${o.customer_name}${if o.company != "" { " (${o.company})" } else { "" }}") }
                             v.td { v => v.text(o.shipping_method) }

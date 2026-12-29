@@ -66,6 +66,8 @@
       .then((r) => (r.ok ? r.json() : null))
       .then((st) => {
         if (st) {
+          // A part added while this answer was on its way is not in its count
+          if (sessionState) st.cart_count = sessionState.cart_count;
           sessionState = st;
           applySessionToHeader(st);
         }
@@ -166,8 +168,6 @@
 
   const renderWarehouseData = (data) => {
     if (!data) return;
-    const inp = document.getElementById('wh-zip-input');
-    if (inp && data.zip) inp.value = data.zip;
     const etaEl = document.getElementById('wh-eta-line');
     if (etaEl && data.eta) etaEl.textContent = data.eta + ' · ' + data.fulfillment_city;
     const list = document.getElementById('wh-list');
@@ -189,6 +189,8 @@
     list.replaceChildren(frag);
   };
 
+  // Answers can arrive out of order. Only the one to the latest request counts, here and in `navigate`.
+  let stockSeq = 0;
   const hydrateWarehouseStock = (zipOverride) => {
     const box = document.getElementById('pdp-warehouse-box');
     if (!box) return;
@@ -198,17 +200,22 @@
     if (!z) {
       try { z = localStorage.getItem('mc_zip') || ''; } catch (_) {}
     }
+    if (z) document.getElementById('wh-zip-input').value = z;
+    const seq = ++stockSeq;
     const qs = z ? '?zip=' + encodeURIComponent(z) : '';
     fetch('/api/stock/' + encodeURIComponent(part) + qs, { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => { if (data) renderWarehouseData(data); })
+      .then((data) => { if (seq === stockSeq) renderWarehouseData(data); })
       .catch(() => {});
   };
 
+  let navSeq = 0;
   const navigate = async (href, opts = {}) => {
     const { push = true, scrollY = 0, preserveRail = false } = opts;
     if (push) history.replaceState({ y: window.scrollY }, '', location.href);
+    const seq = ++navSeq;
     const html = await prefetch(href);
+    if (seq !== navSeq) return;
     if (!html || !swapHtml(html, preserveRail)) {
       location.href = href;
       return;

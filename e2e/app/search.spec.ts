@@ -21,7 +21,41 @@ test("a metric size matches only that size", async ({ page }) => {
   await expect(page.locator(".unit-notice")).toContainText("M6");
   const found = await rows(page);
   expect(found).toHaveLength(60);
-  for (const row of found) expect(`${row.size} | ${row.length}`).toMatch(/\bM6\b|(^|\s)6 mm/);
+  for (const row of found) expect(row.size).toMatch(/^M6 /);
+});
+
+for (const [query, size, length] of [
+  ["6mm", /^M6 |^6 mm/, "6 mm"], // not 1/4", 16 mm
+  ["6 mm", /^M6 |^6 mm/, "6 mm"],
+  ["m2", /^M2 /, null], // not M20
+  ['1/4"', /^1\/4"/, '1/4"'], // not 1-1/4"
+  ['2"', /^2"/, '2"'], // not 1/2", 12 mm
+] as const) {
+  test(`"${query}" finds only that size`, async ({ page }) => {
+    for (const sort of ["", "&sort=price_asc", "&sort=price_desc"]) {
+      await page.goto(`/s?q=${encodeURIComponent(query)}${sort}`);
+      const found = await rows(page);
+      expect(found).toHaveLength(60);
+      expect(found.filter((row) => !size.test(row.size) && row.length !== length)).toEqual([]);
+    }
+  });
+}
+
+test("each number in a search keeps its own size", async ({ page }) => {
+  await page.goto(`/s?q=${encodeURIComponent('1/4" 3/4"')}`);
+  const found = await rows(page);
+  expect(found).toHaveLength(60);
+  for (const row of found) {
+    expect(`${row.size} | ${row.length}`).toContain('1/4"');
+    expect(`${row.size} | ${row.length}`).toContain('3/4"');
+  }
+});
+
+test("a search offers every matching material", async ({ page }) => {
+  await page.goto(`/s?q=${encodeURIComponent("1/4")}`);
+  const counts = await page.locator('.facet-item[href*="mat="] .facet-item__count').allInnerTexts();
+  const sum = counts.reduce((n, count) => n + Number(count.replaceAll(",", "")), 0);
+  expect(sum).toBe(await total(page));
 });
 
 test("an inch size and a material both apply", async ({ page }) => {
@@ -56,6 +90,8 @@ test("suggestions appear while typing and work with the keyboard", async ({ page
   await markDocument(page);
   await box(page).pressSequentially("91251A10");
   await expect(suggestions(page).first()).toContainText("91251A10");
+  // toBeVisible ignores clipping, and the search box once clipped the whole menu.
+  await expect(suggestions(page).last()).toBeInViewport({ ratio: 1 });
   await box(page).press("ArrowDown");
   await box(page).press("ArrowDown");
   await expect(suggestions(page).nth(1)).toHaveClass(/is-focused/);
