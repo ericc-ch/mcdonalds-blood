@@ -225,3 +225,19 @@ test.describe("on a phone", () => {
     await expect(page).toHaveURL(`${SCREWS}?mat=Brass`);
   });
 });
+
+test("the GitHub button is next to the order button at every width, and covers nothing", async ({ page }) => {
+  await page.goto("/");
+  const github = page.locator(".topbar").getByRole("link", { name: "GitHub", exact: true });
+  await expect(github).toHaveAttribute("href", "https://github.com/ericc-ch/mcdonalds-blood");
+  for (const width of [360, 820, 1100, 1101, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    const box = (await github.boundingBox())!;
+    const order = (await page.locator("#header-cart-link").boundingBox())!;
+    const account = (await page.locator("#header-auth-slot").boundingBox())!;
+    expect(Math.abs(box.y - order.y), `same row at ${width}`).toBeLessThan(4);
+    expect(box.x + box.width, `left of the order button at ${width}`).toBeLessThan(order.x);
+    const sameRow = account.y < box.y + box.height;
+    if (sameRow) expect(account.x + account.width, `right of the menu at ${width}`).toBeLessThan(box.x);
+  }
+});
