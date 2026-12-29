@@ -167,7 +167,17 @@
     return next && next.id === 'app-main' && next.getAttribute('data-version') === VERSION ? next : null;
   };
 
+  // On a phone the filters start folded. Once opened they stay open for that list, also after a look at a part.
+  let unfoldedList = null;
+  const keepFiltersOpen = (next) => {
+    const toggle = document.querySelector('.facet-toggle input');
+    if (toggle) unfoldedList = toggle.checked ? toggle.closest('.facet-rail').dataset.list : null;
+    const nextToggle = next.querySelector('.facet-toggle input');
+    if (nextToggle) nextToggle.checked = nextToggle.closest('.facet-rail').dataset.list === unfoldedList;
+  };
+
   const swapMain = (next, preserveRail) => {
+    keepFiltersOpen(next);
     const oldRail = preserveRail ? document.querySelector('.facet-rail .rail-scroll') : null;
     const railTop = oldRail ? oldRail.scrollTop : 0;
     document.getElementById('app-main').replaceWith(next);

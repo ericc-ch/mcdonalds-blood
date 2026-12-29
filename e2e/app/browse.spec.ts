@@ -242,13 +242,38 @@ test.describe("on a phone", () => {
     await expect(page.locator("#search-suggest .suggest-item").first()).toBeInViewport({ ratio: 1 });
   });
 
-  test("filters unfold", async ({ page }) => {
+  test("filters unfold, and stay open until they are folded again", async ({ page }) => {
     await page.goto(SCREWS);
+    const show = page.getByLabel("Show filters");
     const brass = page.locator(".facet-item", { hasText: "Brass" });
     await expect(brass).toBeHidden();
-    await page.getByLabel("Show filters").check();
+    await show.check();
+
     await follow(page, brass);
     await expect(page).toHaveURL(`${SCREWS}?mat=Brass`);
+    await expect(brass).toBeVisible();
+    await follow(page, page.locator(".sort-btn:not(.is-active)").first());
+    await expect(brass).toBeVisible();
+    await follow(page, page.getByRole("link", { name: "Clear all" }));
+    await expect(brass).toBeVisible();
+
+    // A look at a part and back, to the same place
+    const part = page.locator(".part-link").nth(20);
+    await part.scrollIntoViewIfNeeded();
+    const y = await page.evaluate(() => window.scrollY);
+    await follow(page, part);
+    await page.goBack();
+    await expect(brass).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y);
+
+    // Another list starts folded, and so does this one once its filters were folded.
+    await show.uncheck();
+    await follow(page, page.locator(".page-btn").last());
+    await expect(brass).toBeHidden();
+    await show.check();
+    await follow(page, page.locator(".breadcrumbs a").last());
+    await follow(page, page.locator(".hub-sub-card").nth(1));
+    await expect(show).not.toBeChecked();
   });
 });
 
