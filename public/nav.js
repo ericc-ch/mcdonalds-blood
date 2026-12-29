@@ -1,5 +1,6 @@
 /* McDonnell navigation & live-typeahead layer:
- * - Hover, focus, and viewport IntersectionObserver HTML partial prefetching
+ * - Pages are fetched before the click: the whole catalog from the home page, what is on screen, what the mouse is
+ *   heading for, and what it is over
  * - Primary-button mousedown navigation with in-place #app-main DOM swaps
  * - Live as-you-type search autocomplete (/api/suggest) with keyboard navigation
  * - Decoupled /api/session hydration so cached catalog shells work for logged-in & active-cart users
@@ -11,7 +12,7 @@
   const versioned = (path) => path + '?v=' + VERSION;
   const cache = new Map();
   const imgDone = new Set();
-  const MAX_CACHE = 48;
+  const MAX_CACHE = 250;
   const TTL_MS = 30000;
   let lastDownHref = null;
   let lastDownAt = 0;
@@ -40,17 +41,34 @@
     img.src = src;
   };
 
-  const prefetch = (href) => {
+  // Pages that are the same for everyone are kept for the whole visit, the others (cart, account) for TTL_MS.
+  const pageKey = (href) => {
     const u = new URL(href, location.origin);
-    const key = u.pathname + u.search;
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.ts < TTL_MS) return hit.p;
+    return u.pathname + u.search;
+  };
+  const isCached = (href) => {
+    const hit = cache.get(pageKey(href));
+    return !!hit && (hit.shared || Date.now() - hit.ts < TTL_MS);
+  };
+
+  const prefetch = (href, priority = 'auto') => {
+    const key = pageKey(href);
+    if (isCached(href)) return cache.get(key).p;
+    const page = { ts: Date.now(), shared: false };
+    page.p = fetch(toPartialUrl(href), { credentials: 'same-origin', priority })
+      .then((r) => {
+        page.shared = /\bpublic\b/.test(r.headers.get('Cache-Control') || '');
+        return r.ok ? r.text() : null;
+      })
+      .catch(() => null)
+      .then((html) => {
+        // Do not remember a failure, so that a click tries again.
+        if (html === null && cache.get(key) === page) cache.delete(key);
+        return html;
+      });
     if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value);
-    const p = fetch(toPartialUrl(href), { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.text() : null))
-      .catch(() => null);
-    cache.set(key, { ts: Date.now(), p });
-    return p;
+    cache.set(key, page);
+    return page.p;
   };
 
   const applySessionToHeader = (st) => {
@@ -115,31 +133,62 @@
     return conn.effectiveType !== 'slow-2g' && conn.effectiveType !== '2g';
   };
 
-  // Viewport IntersectionObserver prefetching for visible catalog & subcategory links (NextFaster-style, saveData-aware)
-  let viewObserver = null;
-  let observedCount = 0;
-  const setupViewportPrefetch = () => {
-    if (!('IntersectionObserver' in window) || !shouldPrefetch()) return;
-    if (viewObserver) viewObserver.disconnect();
-    observedCount = 0;
-    viewObserver = new IntersectionObserver(
-      (entries) => {
-        for (const en of entries) {
-          if (!en.isIntersecting) continue;
-          const a = en.target;
-          viewObserver.unobserve(a);
-          if (observedCount < 12) {
-            observedCount += 1;
-            prefetch(a.href);
-          }
-        }
-      },
-      { rootMargin: '120px' }
-    );
-    document.querySelectorAll('#app-main a.photo-card, #app-main a.hub-sub-card, #app-main a.cat-rail__link').forEach((a) => {
-      if (isInternal(a)) viewObserver.observe(a);
-    });
+  // Pages that may be wanted next wait here. A few load at a time, and none start while a click is waiting for its page.
+  const AT_ONCE = 4;
+  let queue = [];
+  let loading = 0;
+  let clicksWaiting = 0;
+  const loadQueue = () => {
+    while (!clicksWaiting && loading < AT_ONCE && queue.length) {
+      const href = queue.shift();
+      if (isCached(href)) continue;
+      loading++;
+      prefetch(href, 'low').then(() => {
+        loading--;
+        loadQueue();
+      });
+    }
   };
+
+  // Categories, product lists and parts, but no filtered lists: there are too many of those.
+  const PAGE_LINKS = '#app-main a:is([href^="/c/"], [href^="/p/"]):not([href*="?"])';
+  const isOnScreen = (a) => {
+    const { top, bottom, height } = a.getBoundingClientRect();
+    return height > 0 && bottom > 0 && top < innerHeight;
+  };
+  /** Queues what is on screen. On the home page the rest follows, which is every category and product list. */
+  const queuePages = () => {
+    if (!shouldPrefetch()) return;
+    const links = [...document.querySelectorAll(PAGE_LINKS)];
+    const first = links.filter(isOnScreen);
+    queue = (location.pathname === '/' ? [...first, ...links] : first).map((a) => a.href);
+    loadQueue();
+  };
+  // Not in Safari
+  const whenIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
+  let scrollTimer = null;
+  window.addEventListener('scroll', () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(queuePages, 150);
+  }, { passive: true });
+
+  // Where will the mouse be in a moment, if it goes on like this? The page behind a link there goes first.
+  const LOOK_AHEAD_MS = 120;
+  let from = null;
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const now = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    const ms = from ? now.t - from.t : Infinity;
+    if (ms < 30) return; // too short to tell a direction
+    const before = from;
+    from = now;
+    if (ms > 100 || !shouldPrefetch()) return; // it was standing still
+    const ahead = LOOK_AHEAD_MS / ms;
+    const a = document.elementFromPoint(now.x + (now.x - before.x) * ahead, now.y + (now.y - before.y) * ahead)?.closest('a');
+    if (!isInternal(a) || queue[0] === a.href) return;
+    queue.unshift(a.href);
+    loadQueue();
+  });
 
   let suggestSeq = 0;
   let suggestIdx = -1;
@@ -183,7 +232,7 @@
     document.getElementById('app-main').replaceWith(next);
     syncHeader(next);
     closeSuggest();
-    setupViewportPrefetch();
+    whenIdle(queuePages);
     hydrateWarehouseStock();
     prefetchModel();
     if (preserveRail) {
@@ -271,7 +320,10 @@
     const { push = true, scrollY = 0, preserveRail = false } = opts;
     if (push) history.replaceState({ y: window.scrollY }, '', location.href);
     const seq = ++navSeq;
+    clicksWaiting++;
     const html = await prefetch(href);
+    clicksWaiting--;
+    loadQueue();
     if (seq !== navSeq) return;
     const next = parseMain(html);
     if (!next) {
@@ -727,12 +779,13 @@
     navigate(location.href, { push: false, scrollY: y });
   });
 
-  // Boot: hydrate decoupled cached shell session state + start viewport prefetch observer
+  // Boot: hydrate decoupled cached shell session state
   const bootMain = document.getElementById('app-main');
   if (bootMain && bootMain.getAttribute('data-shell-cached') === '1') {
     refreshSession();
   }
-  setupViewportPrefetch();
+  if (document.readyState === 'complete') whenIdle(queuePages);
+  else window.addEventListener('load', () => whenIdle(queuePages));
   hydrateWarehouseStock();
   prefetchModel();
   mountRoom();
