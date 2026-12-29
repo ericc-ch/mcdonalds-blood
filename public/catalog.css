@@ -1610,35 +1610,54 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   background: var(--green-dark);
   border-color: var(--green-dark);
 }
-.cad3d-slot[hidden],
-.cad-box__img[hidden] {
-  display: none;
-}
-.cad3d-slot {
+/* The drawing and the 3D viewer share one box of a fixed shape, so changing between them moves nothing */
+.cad-view {
+  position: relative;
   width: 100%;
   max-width: 480px;
-  margin: 0 auto;
+  aspect-ratio: 480 / 300;
 }
-.cad3d-loading {
+.cad3d-slot {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.cad-box[data-mode="3d"] .cad3d-slot:has([data-ready]) { visibility: visible; }
+.cad-box[data-mode="3d"] .cad-view:has([data-ready]) .cad-box__img { visibility: hidden; }
+.cad-box[data-mode="3d"] .cad-view:not(:has([data-ready]))::after {
+  content: "Loading 3D view…";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 3px 8px;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  animation: appear 0s 300ms both; /* not worth a flash when it loads faster than this */
+}
+@keyframes appear { from { visibility: hidden; } }
+.cad3d-slot > * { height: 100%; }
+.cad3d-failed {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 300px;
   font-size: 0.84rem;
   color: var(--ink-muted);
   background: #f4f7f5;
-  border: 1px dashed var(--border);
-  border-radius: 2px;
 }
 .cad3d-stage {
   display: flex;
   flex-direction: column;
-  width: 100%;
+  height: 100%;
+  background: #ffffff;
 }
 .cad3d-canvas {
   display: block;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
-  height: 300px;
   cursor: grab;
   touch-action: none;
   background: #eff4f1;
@@ -1649,15 +1668,13 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 .cad3d-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 8px;
+  padding-top: 6px;
 }
 .cad3d-btns {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
 }
 .cad3d-btn {

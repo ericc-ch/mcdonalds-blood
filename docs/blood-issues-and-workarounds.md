@@ -18,9 +18,13 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 
 ### 1.3 Island size and exports
 - **What happened**: the 3D viewer is 201 KB of WASM (85 KB gzipped), plus 14.5 KB for `blood-dom` and 2.9 KB for `blood-gpu`. The linker also drops the `bw_*` exports unless `bw_root` refers to them.
-- **Workaround**: `bw_root` calls every export behind a flag that is never passed. `nav.js` loads all three files only when someone opens the 3D tab. Removing the island's element is enough to close it, because `blood-dom` watches the DOM.
+- **Workaround**: `bw_root` calls every export behind a flag that is never passed. `nav.js` loads all three files, at the same time, only when the pointer or the keyboard reaches the 3D tab. Removing the island's element is enough to close it, because `blood-dom` watches the DOM.
 
-### 1.4 Fixed file names mean short cache times
+### 1.4 `BLOOD_CPU=generic` makes WASM half as big again
+- **What happened**: the Docker build sets `BLOOD_CPU=generic`, because Fly hosts differ. The setting also applies to `wasm32` builds, where it grew the viewer from 201 KB to 311 KB (85 KB to 115 KB gzipped). Builds outside Docker were fine, so only the live site had the big file.
+- **Workaround**: `scripts/build.sh` unsets it for the viewer, and `bun run test:live` fails if the viewer grows past 100 KB gzipped. The smaller build uses WASM SIMD, which Chrome and Firefox have had since 2021 and Safari since 16.4.
+
+### 1.5 Fixed file names mean short cache times
 - **What happened**: `web_build` can hash asset names, but the server refers to `/catalog.css`, `/nav.js` and `/cad3d.wasm` by fixed URLs. A long browser cache would mix old code with new pages after a deploy.
 - **Workaround**: these files are cached for five minutes and revalidated with an `ETag`.
 

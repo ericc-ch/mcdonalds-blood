@@ -24,8 +24,11 @@ test("pages load completely from the server, not the cache", async ({ page, base
 
   await page.goto(PART);
   await expect(page.locator(".wh-row")).toHaveCount(5);
+  const viewer = page.waitForResponse(/cad3d\.wasm/);
   await page.getByRole("tab", { name: "3D Interactive" }).click();
   await expect(page.locator("canvas")).toBeVisible();
+  const { responseBodySize } = await (await viewer).request().sizes();
+  expect(responseBodySize, "the Docker build once made the viewer 115 KB instead of 85").toBeLessThan(100_000);
 
   await page.goto("/cart");
   await expect(page.getByRole("heading", { name: "Your order is empty" })).toBeVisible();

@@ -144,10 +144,45 @@ test.describe("3D viewer", () => {
     }
   });
 
+  test("is drawn before the click when the pointer rests on its tab", async ({ page }) => {
+    await page.goto(`/p/${PART}`);
+    await page.getByRole("tab", { name: "3D Interactive" }).hover();
+    await expect(page.locator("#cad-3d-slot [data-ready]")).toBeAttached();
+    await expect(page.locator("canvas")).toBeHidden();
+    await page.getByRole("tab", { name: "3D Interactive" }).click();
+    await expect(page.locator("canvas")).toBeVisible({ timeout: 100 });
+    expect(await shades(page)).toBeGreaterThan(5);
+  });
+
+  test("keeps the drawing until the part is drawn, and moves nothing", async ({ page }) => {
+    const release = await hold(page, /\.(wasm|stl)$/);
+    await page.goto(`/p/${PART}`);
+    const box = page.locator(".cad-box");
+    const before = await box.boundingBox();
+    await page.getByRole("tab", { name: "3D Interactive" }).click();
+    const drawing = page.locator("#cad-2d-view");
+    await expect(drawing).toBeVisible();
+    expect(await box.boundingBox()).toEqual(before);
+    release();
+    await expect(page.locator("canvas")).toBeVisible();
+    await expect(drawing).toBeHidden();
+    expect(await box.boundingBox()).toEqual(before);
+  });
+
+  test.describe("when the model is missing", () => {
+    test.use({ allowedStatuses: [404] });
+    test("says so", async ({ page }) => {
+      await page.route(/\.stl$/, (route) => route.fulfill({ status: 404 }));
+      await page.goto(`/p/${PART}`);
+      await page.getByRole("tab", { name: "3D Interactive" }).click();
+      await expect(page.getByText("The 3D model could not be loaded.")).toBeVisible();
+    });
+  });
+
   test("closes, reopens, and survives leaving the page", async ({ page }) => {
     await open(page);
     await page.getByRole("tab", { name: "2D Drawing" }).click();
-    await expect(page.locator("canvas")).toHaveCount(0);
+    await expect(page.locator("canvas")).toBeHidden();
     await expect(page.locator("#cad-2d-view")).toBeVisible();
     await page.getByRole("tab", { name: "3D Interactive" }).click();
     await expect.poll(() => shades(page)).toBeGreaterThan(5);

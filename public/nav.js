@@ -348,28 +348,69 @@
     navigate(a.href, { push: true, scrollY: 0, preserveRail: a.hasAttribute('data-preserve-rail') });
   });
 
-  let bwGpuPromise = null;
-  const loadScriptOnce = (src) =>
+  const loadScript = (src) =>
     new Promise((resolve, reject) => {
       const s = document.createElement('script');
       s.type = 'module';
       s.src = src;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error('Failed to load ' + src));
+      s.async = false; // download together, run in order
+      s.onload = resolve;
+      s.onerror = reject;
       document.head.appendChild(s);
     });
-  const ensureBloodWebGpu = () => {
+  const preload = (href) =>
+    new Promise((resolve, reject) => {
+      const l = document.createElement('link');
+      l.rel = 'preload';
+      l.as = 'fetch';
+      l.crossOrigin = 'anonymous';
+      l.href = href;
+      l.onload = resolve;
+      l.onerror = reject;
+      document.head.appendChild(l);
+    });
+  let viewerRuntime = null;
+  const loadViewerRuntime = () => {
     if (!document.createElement('canvas').getContext('webgl2')) return Promise.reject(new Error('No WebGL2'));
-    if (!bwGpuPromise) {
-      bwGpuPromise = loadScriptOnce('/js/blood-gpu.min.js')
-        .then(() => loadScriptOnce('/js/blood-dom.min.js'))
-        .catch((err) => {
-          bwGpuPromise = null;
-          throw err;
-        });
-    }
-    return bwGpuPromise;
+    viewerRuntime ||= Promise.all([
+      loadScript('/js/blood-gpu.min.js'),
+      loadScript('/js/blood-dom.min.js'),
+      preload('/cad3d.wasm'),
+    ]);
+    return viewerRuntime;
   };
+
+  // The viewer draws out of sight. The styles show it once it marks itself `data-ready`, and keep the
+  // 2D drawing in its place until then.
+  const mount3d = (box) => {
+    const slot = box.querySelector('#cad-3d-slot');
+    if (slot.firstElementChild) return;
+    const state = slot.getAttribute('data-cad3d-state');
+    const host = document.createElement('div');
+    host.setAttribute('data-bw-island', 'cad3d');
+    host.setAttribute('data-bw-src', '/cad3d.wasm');
+    host.setAttribute('data-bw-mode', 'mount');
+    host.setAttribute('data-bw-on', 'load');
+    host.setAttribute('data-bw-state', state);
+    slot.replaceChildren(host);
+    preload(state.split('|')[0]).catch(() => {}); // the viewer reports a missing model itself
+    loadViewerRuntime().catch(() => {
+      viewerRuntime = null;
+      const failed = document.createElement('div');
+      failed.className = 'cad3d-failed';
+      failed.setAttribute('data-ready', '');
+      failed.textContent = 'The 3D preview is unavailable in this browser.';
+      slot.replaceChildren(failed);
+    });
+  };
+
+  // Loading starts when the pointer or the keyboard reaches the tab, so the click usually finds it ready
+  for (const type of ['pointerover', 'focusin']) {
+    document.addEventListener(type, (e) => {
+      const tab = e.target.closest && e.target.closest('[data-cad-tab="3d"]');
+      if (tab) mount3d(tab.closest('.cad-box'));
+    });
+  }
 
   // Suppress duplicate click after mousedown, handle keyboard Enter click
   document.addEventListener('click', (e) => {
@@ -383,41 +424,8 @@
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-selected', active ? 'true' : 'false');
       });
-      const view2d = box.querySelector('#cad-2d-view');
-      const slot3d = box.querySelector('#cad-3d-slot');
-      if (mode === '3d' && slot3d) {
-        if (view2d) view2d.setAttribute('hidden', 'hidden');
-        slot3d.removeAttribute('hidden');
-        if (!slot3d.querySelector('[data-bw-island]')) {
-          const loading = document.createElement('div');
-          loading.className = 'cad3d-loading';
-          loading.textContent = 'Loading 3D viewer…';
-          slot3d.replaceChildren(loading);
-          ensureBloodWebGpu()
-            .then(() => {
-              if (!slot3d.isConnected || slot3d.hasAttribute('hidden')) return;
-              const host = document.createElement('div');
-              host.setAttribute('data-bw-island', 'cad3d');
-              host.setAttribute('data-bw-src', '/cad3d.wasm');
-              host.setAttribute('data-bw-mode', 'mount');
-              host.setAttribute('data-bw-on', 'load');
-              host.setAttribute('data-bw-state', slot3d.getAttribute('data-cad3d-state') || '');
-              slot3d.replaceChildren(host);
-            })
-            .catch(() => {
-              const errEl = document.createElement('div');
-              errEl.className = 'cad3d-loading';
-              errEl.textContent = 'WebGL2 3D preview unavailable in this browser.';
-              slot3d.replaceChildren(errEl);
-            });
-        }
-      } else {
-        if (slot3d) {
-          slot3d.setAttribute('hidden', 'hidden');
-          slot3d.replaceChildren();
-        }
-        if (view2d) view2d.removeAttribute('hidden');
-      }
+      box.setAttribute('data-mode', mode);
+      if (mode === '3d') mount3d(box);
       return;
     }
     const fillBtn = e.target && e.target.closest ? e.target.closest('[data-fill-sample]') : null;

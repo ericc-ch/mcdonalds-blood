@@ -133,18 +133,20 @@ pub fn draw_cad_schematic(s: Sku, sub: Subcategory, mut v: web.View<web.NoMsg>) 
         }
         v.div { v =>
             v.class("cad-box__canvas")
-            v.img("/img/sku/${s.part_number}.svg", "${s.part_number} ${s.title} parametric engineering drawing") { v =>
-                v.id("cad-2d-view")
-                v.class("cad-box__img")
-                v.attr("width", "480")
-                v.attr("height", "300")
-                v.attr("decoding", "async")
-            }
             v.div { v =>
-                v.id("cad-3d-slot")
-                v.class("cad3d-slot")
-                v.attr("hidden", "hidden")
-                v.data("cad3d-state", "/cad/${s.part_number}.stl|${sku_color_hex(s)}")
+                v.class("cad-view")
+                v.img("/img/sku/${s.part_number}.svg", "${s.part_number} ${s.title} parametric engineering drawing") { v =>
+                    v.id("cad-2d-view")
+                    v.class("cad-box__img")
+                    v.attr("width", "480")
+                    v.attr("height", "300")
+                    v.attr("decoding", "async")
+                }
+                v.div { v =>
+                    v.id("cad-3d-slot")
+                    v.class("cad3d-slot")
+                    v.data("cad3d-state", "/cad/${s.part_number}.stl|${sku_color_hex(s)}")
+                }
             }
         }
         v.div { v =>

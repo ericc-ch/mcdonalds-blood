@@ -84,6 +84,8 @@ struct State {
     size: web.ResizeEvent
     frame_queued: bool
     program_ready: bool
+    /// There is something to show: the first frame, or why there is none.
+    presentable: bool
 }
 
 /// `rrggbb` as 0..1 channels. The server always sends one; an unreadable value draws gray.
@@ -109,6 +111,7 @@ priv fn State.new(init: str) -> State {
         size: web.ResizeEvent { width: 0.0, height: 0.0, dpr: 1.0 },
         frame_queued: false,
         program_ready: false,
+        presentable: false,
     }
 }
 
@@ -186,19 +189,27 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
         }
         .FetchOk(_, reply) => {
             let tris = solid.parse_stl(reply.body)
-            s.load = if reply.status == 200u32 && !tris.is_empty() { Load.Ready } else { Load.Failed }
+            if reply.status == 200u32 && !tris.is_empty() {
+                s.load = Load.Ready
+            } else {
+                s.load = Load.Failed
+                s.presentable = true
+            }
             s.mesh = solid.Mesh.build(move tris)
             queue_frame(mut s, mut cmds)
             true
         }
         .FetchErr(_, _) => {
             s.load = Load.Failed
+            s.presentable = true
             true
         }
         .Frame(_, _) => {
             s.frame_queued = false
             cmds.gpu_owned(CANVAS, render(mut s))
-            false
+            let first = !s.presentable
+            s.presentable = true
+            first
         }
         .GpuContextLost(_, lost) => {
             s.program_ready = false
@@ -267,6 +278,7 @@ priv fn preset_button(s: State, p: ViewPreset, label: str, mut v: web.View<Msg>)
 priv fn draw(s: State, mut v: web.View<Msg>) {
     v.div { v =>
         v.class("cad3d-stage")
+        if s.presentable { v.data("ready", "") }
         v.canvas { v =>
             v.id("cad3d-canvas")
             v.class("cad3d-canvas")
