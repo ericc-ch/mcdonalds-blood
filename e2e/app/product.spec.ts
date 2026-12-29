@@ -154,6 +154,12 @@ test.describe("3D viewer", () => {
     expect(await shades(page)).toBeGreaterThan(5);
   });
 
+  test("has the model before anyone asks for it", async ({ page }) => {
+    const model = page.waitForResponse(/\/cad\/\w+\.stl$/);
+    await page.goto(`/p/${PART}`);
+    expect((await model).ok()).toBe(true);
+  });
+
   test("keeps the drawing until the part is drawn, and moves nothing", async ({ page }) => {
     const release = await hold(page, /\.(wasm|stl)$/);
     await page.goto(`/p/${PART}`);

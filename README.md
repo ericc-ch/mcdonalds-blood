@@ -65,7 +65,7 @@ The McMaster-Carr column covers only what its public pages say. The NextFaster c
 - **Catalog.** `bsqlite` stores the SKUs. At startup the server loads them into compact in-memory columns, which answer searches and filters. Add `mode=db` to a subcategory or product URL to query the database instead. Text search and sorting by size or length always use memory.
 - **Pages.** Home and category pages are built ahead of time. Subcategory, search and product pages are rendered on request and kept in a small in-memory cache. They are the same for everyone, so a CDN can cache them. `public/nav.js` then fills in the cart count and account name, preloads links and swaps page content without a full reload.
 - **Orders.** Checkout runs in one transaction: it saves the order, empties the cart and lowers the simulated stock. Stock refills every day at midnight UTC.
-- **3D viewer.** A WebAssembly module written in Blood, loaded only when the pointer or the keyboard reaches the 3D tab. The 2D drawing stays in place until the first 3D frame is ready.
+- **3D viewer.** A WebAssembly module written in Blood, loaded only when the pointer or the keyboard reaches the 3D tab. The part's 3 KB model is fetched with the page. The 2D drawing stays in place until the first 3D frame is ready.
 
 | Path | Contents |
 | --- | --- |

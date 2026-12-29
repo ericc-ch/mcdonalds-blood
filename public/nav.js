@@ -159,6 +159,7 @@
     closeSuggest();
     setupViewportPrefetch();
     hydrateWarehouseStock();
+    prefetchModel();
     if (preserveRail) {
       const newRail = document.getElementById('facet-rail');
       if (newRail) newRail.scrollTop = railTop;
@@ -380,20 +381,28 @@
     return viewerRuntime;
   };
 
+  const modelUrl = (slot) => slot.getAttribute('data-cad3d-state').split('|')[0];
+
+  // Most parts are not in the CDN yet, so their model takes a trip to the server. It is only 3 KB, so get it
+  // before anyone opens the viewer.
+  const prefetchModel = () => {
+    const slot = document.getElementById('cad-3d-slot');
+    if (slot && shouldPrefetch()) fetch(modelUrl(slot), { priority: 'low' }).catch(() => {});
+  };
+
   // The viewer draws out of sight. The styles show it once it marks itself `data-ready`, and keep the
   // 2D drawing in its place until then.
   const mount3d = (box) => {
     const slot = box.querySelector('#cad-3d-slot');
     if (slot.firstElementChild) return;
-    const state = slot.getAttribute('data-cad3d-state');
     const host = document.createElement('div');
     host.setAttribute('data-bw-island', 'cad3d');
     host.setAttribute('data-bw-src', '/cad3d.wasm');
     host.setAttribute('data-bw-mode', 'mount');
     host.setAttribute('data-bw-on', 'load');
-    host.setAttribute('data-bw-state', state);
+    host.setAttribute('data-bw-state', slot.getAttribute('data-cad3d-state'));
     slot.replaceChildren(host);
-    preload(state.split('|')[0]).catch(() => {}); // the viewer reports a missing model itself
+    preload(modelUrl(slot)).catch(() => {}); // the viewer reports a missing model itself
     loadViewerRuntime().catch(() => {
       viewerRuntime = null;
       const failed = document.createElement('div');
@@ -511,4 +520,5 @@
   }
   setupViewportPrefetch();
   hydrateWarehouseStock();
+  prefetchModel();
 })();
