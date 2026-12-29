@@ -29,8 +29,7 @@ struct CatalogServer {
     gzip_scratch: std.compress.deflate.CompressScratch
     router: http.Router
     route_ids: Vec<u32>
-    /// Public address, such as `https://example.com`.
-    origin: str
+    site: catalog.Site
     /// Password attempts per client address, shared by sign-in and registration.
     auth_limiter: ratelimit.KeyedLimiter<str>
 }
@@ -98,9 +97,8 @@ const ROUTE_OG: u32 = 25u32
 
 /// Browsers revalidate quickly, the CDN holds pages for five minutes.
 const SHELL_CACHE_CONTROL: str = "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
-/// CSS, JS and WASM have fixed URLs, so browsers must notice a deploy soon.
-const CODE_CACHE_CONTROL: str = "public, max-age=300"
-const GENERATED_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
+/// For files whose content never changes under the same address. Give a changed photo or sprite a new name.
+const IMMUTABLE_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
 const SVG_CSP: str = "default-src 'none'; style-src 'unsafe-inline'"
 
 /// Five password attempts per address, then one more every three minutes (five per 15 minutes).
@@ -217,7 +215,7 @@ priv fn load_file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sy
     Option<Vec<u8>>.Some(data)
 }
 
-priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, origin: str) -> (std.Map<str, StaticAsset>, std.Map<str, CachedPage>) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, site: catalog.Site) -> (std.Map<str, StaticAsset>, std.Map<str, CachedPage>) needs { std.sys.Fs, std.sys.Stdio } {
     let assets: std.Map<str, StaticAsset> = std.Map.with_capacity<str, StaticAsset>(128u64)
     let partials: std.Map<str, CachedPage> = std.Map.with_capacity<str, CachedPage>(96u64)
 
@@ -239,7 +237,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         description: "Fast industrial hardware catalog.",
         canonical_path: "/",
     }
-    partials.insert("/", make_cached_page(catalog.render_partial_main(home_meta, { mut v => catalog.draw_home_main(idx, mut v) }), 6u8))
+    partials.insert("/", make_cached_page(catalog.render_partial_main(site, home_meta, { mut v => catalog.draw_home_main(idx, mut v) }), 6u8))
 
     for ci in 0u64..idx.cats.len() {
         let cat = idx.cats[ci]
@@ -252,7 +250,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
             description: cat.summary.clone(),
             canonical_path: "/c/${slug}",
         }
-        partials.insert("/c/${slug}", make_cached_page(catalog.render_partial_main(cat_meta, { mut v => catalog.draw_category_hub_main(idx, cat, mut v) }), 6u8))
+        partials.insert("/c/${slug}", make_cached_page(catalog.render_partial_main(site, cat_meta, { mut v => catalog.draw_category_hub_main(idx, cat, mut v) }), 6u8))
     }
 
     // Pre-render & pre-gzip all 48 default unfiltered subcategories (full + partial) into RAM
@@ -270,13 +268,14 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
             canonical_path: canon.clone(),
             og_image: "/og${canon}.png",
         }
-        let full_doc = catalog.build_document(origin, meta.clone(), { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
+        let full_doc = catalog.build_document(site, meta.clone(), { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
         let full_raw = str_to_vec_u8(full_doc.render())
         assets.insert(canon.clone(), make_static_asset("text/html; charset=utf-8", "public, max-age=30", move full_raw, true))
-        let part_html = catalog.render_partial_main(meta, { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
+        let part_html = catalog.render_partial_main(site, meta, { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
         partials.insert(canon, make_cached_page(part_html, 6u8))
     }
 
+    // Addresses with the current `?v=` are immutable instead, see ROUTE_STATIC.
     let code: Vec<(str, str)> = [
         ("/catalog.css", "text/css; charset=utf-8"),
         ("/nav.js", "application/javascript; charset=utf-8"),
@@ -287,7 +286,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     for i in 0u64..code.len() {
         let (url, mime) = code[i]
         if load_file_bytes("${site_dir}${url}") is .Some(bs) {
-            assets.insert(url.clone(), make_static_asset(mime, CODE_CACHE_CONTROL, move bs, true))
+            assets.insert(url.clone(), make_static_asset(mime, "no-cache", move bs, true))
         }
     }
     if load_file_bytes("${site_dir}/favicon.svg") is .Some(bs) {
@@ -295,13 +294,13 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     }
     // Single cached 48-tile hardware raster sprite sheet (eliminates 48 image waterfalls!)
     if load_file_bytes("${site_dir}/img/hardware-sprite.png") is .Some(bs) {
-        assets.insert("/img/hardware-sprite.png", make_static_asset("image/png", "public, max-age=31536000, immutable", move bs, false))
+        assets.insert("/img/hardware-sprite.png", make_static_asset("image/png", IMMUTABLE_CACHE_CONTROL, move bs, false))
     }
     let imgs: Vec<str> = ["fasteners.jpg", "raw-metals.jpg", "pipe-fittings.jpg", "bearings-gears.jpg"]
     for i in 0u64..imgs.len() {
         let name = imgs[i]
         if load_file_bytes("${site_dir}/img/${name}") is .Some(bs) {
-            assets.insert("/img/${name}", make_static_asset("image/jpeg", "public, max-age=31536000, immutable", move bs, false))
+            assets.insert("/img/${name}", make_static_asset("image/jpeg", IMMUTABLE_CACHE_CONTROL, move bs, false))
         }
     }
     (assets, partials)
@@ -431,7 +430,7 @@ priv fn serve_generated(
     }
     serve_precompressed(raw, gz, PrecompressedMeta {
         content_type: content_type.clone(),
-        cache_control: GENERATED_CACHE_CONTROL,
+        cache_control: IMMUTABLE_CACHE_CONTROL,
         etag: etag,
         timing_name: timing_name.clone(),
         if_none_match: ctx.if_none_match.clone(),
@@ -473,7 +472,7 @@ priv fn serve_png(card: str, ctx: RequestContext, t0: u64) -> http.Response need
     let etag = compute_etag(png)
     serve_precompressed(png, [], PrecompressedMeta {
         content_type: "image/png",
-        cache_control: GENERATED_CACHE_CONTROL,
+        cache_control: IMMUTABLE_CACHE_CONTROL,
         etag: etag,
         timing_name: "og-png",
         if_none_match: ctx.if_none_match.clone(),
@@ -600,18 +599,18 @@ priv fn extract_param(path_bytes: [u8], span: http.ParamSpan) -> str {
     web.percent_decode(std.text.from_utf8_lossy(path_bytes[off..end]), false)
 }
 
-priv fn render_html(origin: str, meta: catalog.PageMeta, is_partial: bool, body_fn: (mut web.View<web.NoMsg>) -> () from { body_fn }) -> str {
+priv fn render_html(site: catalog.Site, meta: catalog.PageMeta, is_partial: bool, body_fn: (mut web.View<web.NoMsg>) -> () from { body_fn }) -> str {
     if is_partial {
-        catalog.render_partial_main(meta, body_fn)
+        catalog.render_partial_main(site, meta, body_fn)
     } else {
-        let doc = catalog.build_document(origin, meta, body_fn)
+        let doc = catalog.build_document(site, meta, body_fn)
         doc.render()
     }
 }
 
 priv fn render_page(
     mut scratch: std.compress.deflate.CompressScratch,
-    origin: str,
+    site: catalog.Site,
     meta: catalog.PageMeta,
     is_partial: bool,
     timing_name: str,
@@ -621,7 +620,7 @@ priv fn render_page(
     status: u16,
     body_fn: (mut web.View<web.NoMsg>) -> () from { body_fn },
 ) -> http.Response {
-    let html = render_html(origin, meta, is_partial, body_fn)
+    let html = render_html(site, meta, is_partial, body_fn)
     html_response(mut scratch, status, move html, timing_name, accepts_gzip, cookies, (std.perf.now_ns() - t0) / 1000u64)
 }
 
@@ -677,12 +676,15 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     if route_id == ROUTE_STATIC {
         let key = if norm_len == raw_bytes.len() { ctx.path } else { std.text.from_utf8_lossy(norm_bytes) }
         if h.assets.lookup_str(key) is .Some(asset) {
+            let params: Vec<(str, str)> = if ctx.query != "" { http.Form.parse(ctx.query) } else { [] }
+            let is_current = form_str(params, "v") == h.site.version
             return serve_precompressed(
                 asset.raw,
                 asset.gzip,
                 PrecompressedMeta {
                     content_type: asset.content_type,
-                    cache_control: asset.cache_control,
+                    // An old address can outlive a deploy in a cached page. It gets the new file, but not for good.
+                    cache_control: if is_current { IMMUTABLE_CACHE_CONTROL } else { asset.cache_control },
                     etag: asset.etag,
                     timing_name: "static-ram",
                     if_none_match: ctx.if_none_match.clone(),
@@ -914,7 +916,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             user_name: user_name,
             shell_cached: false,
         }
-        let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_home_main(h.idx, mut v) })
+        let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_home_main(h.idx, mut v) })
         return html_response(mut h.gzip_scratch, 200u16, move html, "blood", ctx.accepts_gzip, out_cookies, (std.perf.now_ns() - t0) / 1000u64)
     }
 
@@ -931,7 +933,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_category_hub_main(h.idx, cat, mut v) })
+            let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_category_hub_main(h.idx, cat, mut v) })
             return html_response(mut h.gzip_scratch, 200u16, move html, "blood", ctx.accepts_gzip, out_cookies, (std.perf.now_ns() - t0) / 1000u64)
         }
     }
@@ -968,7 +970,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                         user_name: user_name,
                         shell_cached: false,
                     }
-                    let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, db_res, mut v) })
+                    let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, db_res, mut v) })
                     return html_response(mut h.gzip_scratch, 200u16, move html, "bsqlite-1m", ctx.accepts_gzip, [], (std.perf.now_ns() - t0) / 1000u64)
                 }
 
@@ -986,7 +988,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     canonical_path: canon,
                     search_q: fq.q.clone(),
                 }
-                let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, res, mut v) })
+                let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, res, mut v) })
                 return cache_and_serve_dynamic(mut h, ckey, move html, "blood-1m", ctx, t0, !no_cache)
             }
         }
@@ -1008,7 +1010,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             canonical_path: "/s",
             search_q: fq.q.clone(),
         }
-        let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
+        let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
         return cache_and_serve_dynamic(mut h, ckey, move html, "blood-1m", ctx, t0, !no_cache)
     }
 
@@ -1027,7 +1029,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     user_name: user_name,
                     shell_cached: false,
                 }
-                let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
+                let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
                 return html_response(mut h.gzip_scratch, 200u16, move html, "bsqlite-1m", ctx.accepts_gzip, [], (std.perf.now_ns() - t0) / 1000u64)
             }
         } else if h.idx.find_part(part) is .Some(sku_i) {
@@ -1050,7 +1052,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 canonical_path: "/p/${s.part_number}",
                 og_image: "/og/p/${s.part_number}.png",
             }
-            let html = render_html(h.origin, meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
+            let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
             return cache_and_serve_dynamic(mut h, ckey, move html, "bsqlite-pdp", ctx, t0, !no_cache)
         }
     }
@@ -1096,7 +1098,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            return render_page(mut h.gzip_scratch, h.origin, meta, false, "auth", ctx.accepts_gzip, out_cookies, t0, 400u16, { mut v => catalog.draw_register_main(res.error, prefill.clone(), mut v) })
+            return render_page(mut h.gzip_scratch, h.site, meta, false, "auth", ctx.accepts_gzip, out_cookies, t0, 400u16, { mut v => catalog.draw_register_main(res.error, prefill.clone(), mut v) })
         }
         if auth_user is .Some(_) {
             return redirect_response("/account", out_cookies)
@@ -1110,7 +1112,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             cart_count: cart_cnt,
             shell_cached: false,
         }
-        return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_register_main("", empty_prefill.clone(), mut v) })
+        return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_register_main("", empty_prefill.clone(), mut v) })
     }
 
     if route_id == ROUTE_LOGIN {
@@ -1141,7 +1143,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            return render_page(mut h.gzip_scratch, h.origin, meta, false, "auth", ctx.accepts_gzip, out_cookies, t0, 401u16, { mut v => catalog.draw_login_main(res.error, email, mut v) })
+            return render_page(mut h.gzip_scratch, h.site, meta, false, "auth", ctx.accepts_gzip, out_cookies, t0, 401u16, { mut v => catalog.draw_login_main(res.error, email, mut v) })
         }
         if auth_user is .Some(_) {
             return redirect_response("/account", out_cookies)
@@ -1154,7 +1156,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             cart_count: cart_cnt,
             shell_cached: false,
         }
-        return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_login_main("", "", mut v) })
+        return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_login_main("", "", mut v) })
     }
 
     if route_id == ROUTE_LOGOUT {
@@ -1178,7 +1180,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     user_name: u.name.clone(),
                     shell_cached: false,
                 }
-                return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "account", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_account_main(u, orders, cart_cnt, mut v) })
+                return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "account", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_account_main(u, orders, cart_cnt, mut v) })
             }
             .None => return redirect_response("/login", out_cookies),
         }
@@ -1226,7 +1228,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            return render_page(mut h.gzip_scratch, h.origin, meta, false, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_quick_order_main(Option<catalog.QuickOrderReport>.Some(rep.clone()), "", mut v) })
+            return render_page(mut h.gzip_scratch, h.site, meta, false, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_quick_order_main(Option<catalog.QuickOrderReport>.Some(rep.clone()), "", mut v) })
         }
         if is_read {
             let prefill = form_str(params, "prefill")
@@ -1239,7 +1241,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_quick_order_main(Option<catalog.QuickOrderReport>.None, prefill, mut v) })
+            return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_quick_order_main(Option<catalog.QuickOrderReport>.None, prefill, mut v) })
         }
     }
 
@@ -1285,7 +1287,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             user_name: user_name,
             shell_cached: false,
         }
-        return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_cart_main(lines, "", mut v) })
+        return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_cart_main(lines, "", mut v) })
     }
 
     if route_id == ROUTE_CHECKOUT {
@@ -1322,7 +1324,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 user_name: user_name,
                 shell_cached: false,
             }
-            return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_order_receipt_main(ord, mut v) })
+            return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_order_receipt_main(ord, mut v) })
         }
     }
 
@@ -1337,7 +1339,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             user_name: user_name,
             shell_cached: false,
         }
-        return render_page(mut h.gzip_scratch, h.origin, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_orders_list_main(orders, mut v) })
+        return render_page(mut h.gzip_scratch, h.site, meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_orders_list_main(orders, mut v) })
     }
 
     // 404 Not Found
@@ -1350,7 +1352,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         user_name: user_name,
         shell_cached: false,
     }
-    render_page(mut h.gzip_scratch, h.origin, nf_meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 404u16, { mut v =>
+    render_page(mut h.gzip_scratch, h.site, nf_meta, is_partial, "blood", ctx.accepts_gzip, out_cookies, t0, 404u16, { mut v =>
         v.div { v =>
             v.class("narrow-wrap")
             v.div { v =>
@@ -1448,7 +1450,15 @@ priv fn run_server() -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.
     let port = parse_u32_or(port_str, 3000u32).to_u16()
     let db_path = std.sys.Env.var("CATALOG_DB") ?? "data/catalog.sqlite"
     let site_dir = std.sys.Env.var("SITE_DIR") ?? "target/site"
-    let origin = std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000"
+    let version_file = "${site_dir}/version"
+    let version = if load_file_bytes(version_file) is .Some(bs) { std.text.trim(std.text.from_utf8_lossy(bs)) } else {
+        std.sys.Stdio.eprintln("${version_file} is missing, run scripts/build.sh")
+        return false
+    }
+    let site = catalog.Site {
+        origin: std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000",
+        version: version.clone(),
+    }
     let origin_key = std.sys.Env.var("ORIGIN_KEY") ?? ""
 
     let listener = http.listen_on(http.ANY_ADDR, port)?
@@ -1478,7 +1488,7 @@ priv fn run_server() -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.
     }
     let (db, idx) = init_store(db_path)?
     let t_warm = std.perf.now_ns()
-    let (assets, partials) = preload_static_and_warm_cache(idx, site_dir, origin)
+    let (assets, partials) = preload_static_and_warm_cache(idx, site_dir, site)
     let warm_ms = (std.perf.now_ns() - t_warm) / 1000000u64
     std.sys.Stdio.write_out("preloaded ${assets.len()} full + ${partials.len()} partial pre-gzipped assets in ${warm_ms}ms\n") ?? ()
 
@@ -1492,7 +1502,7 @@ priv fn run_server() -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.
         gzip_scratch: std.compress.deflate.CompressScratch.new(),
         router: router,
         route_ids: route_ids,
-        origin: origin,
+        site: site,
         auth_limiter: auth_limiter,
     }
     let state = std.sync.Mutex.new(move srv)

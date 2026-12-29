@@ -2,6 +2,15 @@
 /// and the native Blood HTTP server (blood/server) for full pages and partial DOM swaps.
 namespace catalog
 
+/// What every page needs to know about the deployed site.
+pub struct Site {
+    /// Public address, such as `https://example.com`: link previews need absolute URLs.
+    pub origin: str
+    /// Fingerprint of the scripts, styles and 3D viewer, made by scripts/build.sh. Their addresses end in
+    /// `?v=<version>`, so browsers can keep them for good and still get new ones after a deploy.
+    pub version: str
+}
+
 /// Page head and header state. The defaults describe a shared page that is the same for every visitor
 /// and can sit in the CDN; nav.js then fills in the cart and account. Pages rendered for one visitor
 /// set `shell_cached: false` along with that visitor's cart and name.
@@ -12,8 +21,6 @@ pub struct PageMeta {
     pub canonical_path: str
     /// Path of the social preview image.
     pub og_image: str = "/og/home.png"
-    pub css_url: str = "/catalog.css"
-    pub js_url: str = "/nav.js"
     pub search_q: str = ""
     pub cart_count: u32 = 0u32
     pub active_nav: str = "catalog"
@@ -196,54 +203,46 @@ pub fn draw_footer(mut v: web.View<web.NoMsg>) {
 }
 
 /// Wraps a `<main id="app-main">` content builder into a full `web.Document` for static SSG or full SSR.
-/// `origin` is the public address, such as `https://example.com`: link previews need absolute URLs.
-pub fn build_document(origin: str, meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
+pub fn build_document(site: Site, meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
     let h = web.Head.new(meta.title)
     h.description = meta.description.clone()
-    if meta.canonical_path != "" { h.canonical = "${origin}${meta.canonical_path}" }
+    if meta.canonical_path != "" { h.canonical = "${site.origin}${meta.canonical_path}" }
     h.theme_color = "#006837"
     h.color_scheme = "light"
     h.og.site_name = "McDonnell Industrial Supply"
     h.og.title = meta.title.clone()
     h.og.description = meta.description.clone()
-    h.og.image = "${origin}${meta.og_image}"
+    h.og.image = "${site.origin}${meta.og_image}"
     h.og.image_type = "image/png"
     h.og.image_width = "${OG_WIDTH}"
     h.og.image_height = "${OG_HEIGHT}"
     h.og.image_alt = meta.title.clone()
     h.twitter.card = "summary_large_image"
     h.twitter.image = h.og.image.clone()
-    h.stylesheet(meta.css_url)
+    h.stylesheet("/catalog.css?v=${site.version}")
     h.favicon_svg("/favicon.svg")
-    if meta.js_url != "" {
-        h.module_script(meta.js_url)
-    }
+    h.module_script("/nav.js?v=${site.version}")
 
     let v = web.View.new<web.NoMsg>()
     draw_header(meta, mut v)
-    v.main_el { v =>
-        v.id("app-main")
-        v.data("title", meta.title)
-        if !meta.shell_cached {
-            v.data("cart-count", "${meta.cart_count}")
-            v.data("user", meta.user_name)
-        } else {
-            v.data("shell-cached", "1")
-        }
-        v.data("nav", meta.active_nav)
-        v.data("q", meta.search_q)
-        draw_main(mut v)
-    }
+    draw_app_main(site, meta, draw_main, mut v)
     draw_footer(mut v)
     web.Document.from_view(move h, v)
 }
 
 /// Renders ONLY the `<main id="app-main">` fragment for ultra-fast in-place DOM swaps (`?partial=1` or `X-Partial: 1`).
-pub fn render_partial_main(meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> str {
+pub fn render_partial_main(site: Site, meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> str {
     let v = web.View.new<web.NoMsg>()
+    draw_app_main(site, meta, draw_main, mut v)
+    v.render_html(web.HtmlMode.Static)
+}
+
+/// The part of a page that nav.js swaps. nav.js compares `data-version` with its own version.
+priv fn draw_app_main(site: Site, meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> (), mut v: web.View<web.NoMsg>) {
     v.main_el { v =>
         v.id("app-main")
         v.data("title", meta.title)
+        v.data("version", site.version)
         if !meta.shell_cached {
             v.data("cart-count", "${meta.cart_count}")
             v.data("user", meta.user_name)
@@ -254,7 +253,6 @@ pub fn render_partial_main(meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) 
         v.data("q", meta.search_q)
         draw_main(mut v)
     }
-    v.render_html(web.HtmlMode.Static)
 }
 
 /// Static Home Page (`/`) — McMaster-Carr faithful layout with left sticky category directory + featured lines + full 12-category visual catalog.

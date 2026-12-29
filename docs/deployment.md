@@ -39,7 +39,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcdonnell.fly.dev/
 
 ### Later deploys
 
-Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > Purge Everything** in Cloudflare. That empties the cache for all of `ericc.ch`, which is harmless. Without it, old pages stay for up to five minutes, and old drawings and preview images for much longer.
+Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > Purge Everything** in Cloudflare. That empties the cache for all of `ericc.ch`, which is harmless. Without it, old pages stay for about five minutes, and old drawings and preview images for much longer. Scripts and styles need no purge, because every version has its own address.
 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 

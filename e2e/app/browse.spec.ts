@@ -55,6 +55,47 @@ test("the last link clicked wins, even when an earlier page is slower", async ({
   await expectNoReload(page);
 });
 
+test("browsers keep scripts and styles for good, but only under their current address", async ({ page, request }) => {
+  const code = new Set<string>();
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (/\.(js|css|wasm)$/.test(url.pathname)) code.add(url.pathname + url.search);
+  });
+  await page.goto(`/p/${PART}`);
+  await page.getByRole("tab", { name: "3D Interactive" }).click();
+  await expect(page.locator("canvas")).toBeVisible();
+
+  const version = await page.locator("#app-main").getAttribute("data-version");
+  const files = ["/cad3d.wasm", "/catalog.css", "/js/blood-dom.min.js", "/js/blood-gpu.min.js", "/nav.js"];
+  expect([...code].sort()).toEqual(files.map((file) => `${file}?v=${version}`));
+  const cacheControl = async (path: string) => (await request.get(path)).headers()["cache-control"];
+  for (const file of files) {
+    expect(await cacheControl(`${file}?v=${version}`), file).toBe("public, max-age=31536000, immutable");
+    expect(await cacheControl(`${file}?v=0123456789ab`), `${file}, old address`).toBe("no-cache");
+    expect(await cacheControl(file), `${file}, no version`).toBe("no-cache");
+  }
+  // Pages built ahead of time and pages rendered on request agree.
+  for (const path of ["/", "/c/fasteners", SCREWS, "/cart", "/nope"]) {
+    expect(await (await request.get(path)).text(), path).toContain(`/nav.js?v=${version}"`);
+  }
+});
+
+test("a tab from before a deploy loads the next page completely", async ({ page }) => {
+  await page.route(/\/quick-order\?partial=1/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/data-version="[^"]*"/, 'data-version="newer"');
+    await route.fulfill({ response, body });
+  });
+  await page.goto("/");
+  await markDocument(page);
+  await page.getByRole("link", { name: "Quick Order", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Bulk Quick Order/);
+  await expect(page).toHaveURL("/quick-order");
+  expect(await page.evaluate(() => (window as any).marked), "the page was loaded again").toBeUndefined();
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+});
+
 test("every category and subcategory lists products", async ({ request }) => {
   const links = (html: string, pattern: RegExp) => [...new Set([...html.matchAll(pattern)].map((m) => m[1]!))];
   const categories = links(await (await request.get("/")).text(), /href="(\/c\/[^"/]+)"/g);

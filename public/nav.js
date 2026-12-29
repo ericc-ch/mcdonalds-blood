@@ -6,6 +6,9 @@
  * - History URL & scroll position restoration + inline Add-to-Order
  */
 (() => {
+  // Pages load this file as /nav.js?v=<version>. The files it loads itself belong to the same version.
+  const VERSION = new URL(import.meta.url).searchParams.get('v');
+  const versioned = (path) => path + '?v=' + VERSION;
   const cache = new Map();
   const imgDone = new Set();
   const MAX_CACHE = 48;
@@ -154,6 +157,8 @@
     tpl.innerHTML = html.trim();
     const next = tpl.content.firstElementChild;
     if (!next || next.id !== 'app-main') return false;
+    // The site was updated while this tab was open, so the new page needs the new styles and scripts too.
+    if (next.getAttribute('data-version') !== VERSION) return false;
     cur.replaceWith(next);
     syncHeader(next);
     closeSuggest();
@@ -374,9 +379,9 @@
   const loadViewerRuntime = () => {
     if (!document.createElement('canvas').getContext('webgl2')) return Promise.reject(new Error('No WebGL2'));
     viewerRuntime ||= Promise.all([
-      loadScript('/js/blood-gpu.min.js'),
-      loadScript('/js/blood-dom.min.js'),
-      preload('/cad3d.wasm'),
+      loadScript(versioned('/js/blood-gpu.min.js')),
+      loadScript(versioned('/js/blood-dom.min.js')),
+      preload(versioned('/cad3d.wasm')),
     ]);
     return viewerRuntime;
   };
@@ -397,7 +402,7 @@
     if (slot.firstElementChild) return;
     const host = document.createElement('div');
     host.setAttribute('data-bw-island', 'cad3d');
-    host.setAttribute('data-bw-src', '/cad3d.wasm');
+    host.setAttribute('data-bw-src', versioned('/cad3d.wasm'));
     host.setAttribute('data-bw-mode', 'mount');
     host.setAttribute('data-bw-on', 'load');
     host.setAttribute('data-bw-state', slot.getAttribute('data-cad3d-state'));

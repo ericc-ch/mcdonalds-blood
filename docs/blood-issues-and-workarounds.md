@@ -24,9 +24,10 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: the Docker build sets `BLOOD_CPU=generic`, because Fly hosts differ. The setting also applies to `wasm32` builds, where it grew the viewer from 201 KB to 311 KB (85 KB to 115 KB gzipped). Builds outside Docker were fine, so only the live site had the big file.
 - **Workaround**: `scripts/build.sh` unsets it for the viewer, and `bun run test:live` fails if the viewer grows past 100 KB gzipped. The smaller build uses WASM SIMD, which Chrome and Firefox have had since 2021 and Safari since 16.4.
 
-### 1.5 Fixed file names mean short cache times
-- **What happened**: `web_build` can hash asset names, but the server refers to `/catalog.css`, `/nav.js` and `/cad3d.wasm` by fixed URLs. A long browser cache would mix old code with new pages after a deploy.
-- **Workaround**: these files are cached for five minutes and revalidated with an `ETag`.
+### 1.5 Hashed file names stop at the static generator
+- **What happened**: `web_build` can hash asset names, but only for the pages it writes itself. Most pages here come from the server, and `nav.js` loads the 3D viewer by address, so neither would know the hashed names.
+- **Workaround**: `scripts/build.sh` makes one fingerprint of `public/` and the viewer. The generator gets it as an argument, the server reads it from `target/site/version`, and both write addresses such as `/nav.js?v=<version>`. `nav.js` takes the version from its own address. The server marks a file `immutable` only when the version in the address is the current one. Every swapped page fragment names its version too, so a tab from before a deploy loads the next page completely.
+- **Cost**: a change to one file makes browsers fetch all of them again, about 120 KB with the viewer.
 
 ---
 

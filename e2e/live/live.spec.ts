@@ -43,6 +43,16 @@ test("Cloudflare caches shared pages and never visitor pages", async ({ request 
   for (const path of ["/cart", "/orders", "/login", "/api/session"]) expect(await cache(path), path).not.toBe("HIT");
 });
 
+test("Cloudflare keeps the current scripts and styles for good", async ({ request }) => {
+  const html = await (await request.get(`/?fresh=${Date.now()}`)).text();
+  for (const file of ["/catalog.css", "/nav.js"]) {
+    const address = html.match(new RegExp(`"(${file}\\?v=[0-9a-f]+)"`))![1]!;
+    const headers = async () => (await request.get(address)).headers();
+    await expect.poll(async () => (await headers())["cf-cache-status"], address).toBe("HIT");
+    expect((await headers())["cache-control"], address).toContain("immutable");
+  }
+});
+
 test("the server only answers through Cloudflare", async ({ request }) => {
   expect((await request.get("https://mcdonnell.fly.dev/")).status()).toBe(403);
 });

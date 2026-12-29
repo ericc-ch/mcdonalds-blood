@@ -10,6 +10,10 @@ blood build ssg.main --release --opt 2 --lto off -o target/ssg
 env -u BLOOD_CPU blood build cad3d.root -o target/cad3d.wasm --emit cdylib --target wasm32-unknown-unknown --opt z
 blood build server.main --release --opt 2 --lto off -o target/mcdonnell-server
 
+# Changes whenever a script, a style or the viewer does. Pages put it in the addresses of those files.
+version="$(find public target/cad3d.wasm -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)"
+
 # The generator writes the static pages and copies public/ next to them.
-./target/ssg target/site
+./target/ssg target/site "$version"
 cp target/cad3d.wasm target/site/
+echo "$version" > target/site/version
