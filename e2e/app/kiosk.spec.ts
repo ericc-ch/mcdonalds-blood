@@ -154,3 +154,23 @@ test("the kiosk loads its own files only when it is opened", async ({ page, requ
   expect(files.length).toBeGreaterThanOrEqual(2);
   for (const url of files) expect((await request.get(url)).headers()["cache-control"], url).toContain("immutable");
 });
+
+test("the add buttons are one line tall and fit their cards on a phone", async ({ page }) => {
+  await page.goto("/kiosk");
+  for (const width of [320, 360, 411]) {
+    await page.setViewportSize({ width, height: 800 });
+    const line = (await page.getByRole("link", { name: "Review & pay" }).boundingBox())!.height;
+    const buttons = await page.locator(".kiosk-item form button").evaluateAll((all) =>
+      all.map((button) => {
+        const card = button.closest(".kiosk-item")!.getBoundingClientRect();
+        const { height, right } = button.getBoundingClientRect();
+        return { height, room: card.right - right };
+      }),
+    );
+    expect(buttons.length).toBeGreaterThan(5);
+    for (const { height, room } of buttons) {
+      expect(height, `at ${width}`).toBeCloseTo(line, 0);
+      expect(room, `at ${width}`).toBeGreaterThanOrEqual(8);
+    }
+  }
+});

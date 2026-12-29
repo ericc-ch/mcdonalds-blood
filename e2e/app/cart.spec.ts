@@ -34,6 +34,7 @@ for (const [where, url] of [
     await page.goto(url);
     const form = page.locator("form[data-cart-add]").first();
     const button = form.getByRole("button");
+    const added = form.locator(".add-label__added");
     const text = await button.innerText();
     await button.scrollIntoViewIfNeeded();
     await page.evaluate(() => Promise.all([document.fonts.ready, ...document.getAnimations().map((a) => a.finished)]));
@@ -48,12 +49,12 @@ for (const [where, url] of [
     const before = await places();
 
     await button.click();
-    await expect(form.getByText("Added ✓")).toBeVisible();
+    await expect(added).toBeVisible();
     expect(await places()).toEqual(before);
     // A second pack while the first is still being confirmed. The kiosk's offer may already be in front of the button.
     await button.dispatchEvent("click");
     await expect(cartCount(page)).toHaveText("2");
-    await expect(form.getByText("Added ✓")).toBeHidden();
+    await expect(added).toBeHidden();
     expect(await button.innerText()).toBe(text);
     expect(await places()).toEqual(before);
   });

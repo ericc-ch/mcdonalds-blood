@@ -543,13 +543,13 @@ pub fn draw_category_hub_main(idx: CatalogIndex, cat: Category, mut v: web.View<
     }
 }
 
-/// The text of an "add to order" button, and the "Added ✓" that nav.js shows in its place for a moment.
+/// The text of an "add to order" button, and the one that nav.js shows in its place for a moment.
 /// Both always take up room, so the button keeps its size and nothing around it moves.
-pub fn draw_add_label(text: str, mut v: web.View<web.NoMsg>) {
+pub fn draw_add_label(text: str, added: str, mut v: web.View<web.NoMsg>) {
     v.span { v =>
         v.class("add-label")
         v.span { v => v.class("add-label__add"); v.text(text) }
-        v.span { v => v.class("add-label__added"); v.text("Added ✓") }
+        v.span { v => v.class("add-label__added"); v.text(added) }
     }
 }
 
@@ -806,7 +806,7 @@ priv fn draw_spec_table_area(
                                         v.button { v =>
                                             v.type_attr("submit")
                                             v.class("row-add-btn")
-                                            draw_add_label("Add", mut v)
+                                            draw_add_label("Add", "Added ✓", mut v)
                                         }
                                     }
                                 }
@@ -1013,7 +1013,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                         v.button { v =>
                             v.type_attr("submit")
                             v.class("btn-primary btn-grow")
-                            draw_add_label("Add to Order", mut v)
+                            draw_add_label("Add to Order", "Added ✓", mut v)
                         }
                     }
                 }
