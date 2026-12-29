@@ -12,8 +12,8 @@ ENV BLOOD_CPU=generic
 
 WORKDIR /src
 COPY . .
-# Public address used in canonical links and the sitemap.
-ARG SITE_ORIGIN=http://localhost:3000
+# Public address for the sitemap, canonical links and link previews. Keep it equal to HOST in alchemy.run.ts.
+ARG SITE_ORIGIN=https://mcmaster.ericc.ch
 RUN SITE_ORIGIN="$SITE_ORIGIN" sh scripts/build.sh
 
 # Seed here rather than on first boot: a small Fly machine gets 5 s of CPU burst and is then throttled
@@ -23,7 +23,7 @@ RUN sh scripts/seed.sh /src/seed/catalog.sqlite
 FROM debian:13-slim
 RUN useradd --system app
 WORKDIR /app
-COPY --from=builder /src/target/mcmaster-server ./
+COPY --from=builder /src/target/mcdonnell-server ./
 COPY --from=builder /src/target/site ./site
 COPY --from=builder /src/seed ./seed
 COPY scripts/entrypoint.sh ./
