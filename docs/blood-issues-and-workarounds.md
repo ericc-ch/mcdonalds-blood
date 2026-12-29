@@ -88,6 +88,10 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: after adding a `Dep`, both `blood pkg fetch` and `blood check` stop with `the dep has no locked entry`.
 - **Workaround**: run `blood pkg lock` and commit `package.lock`.
 
+### 3.12 `std.url.push_query` adds no `?` or `&`
+- **What happened**: it appends only `key=value`, so filter links became `/c/fasteners/socket-head-screwsmat=Brass`. Every filter, sort and page link led to a 404.
+- **Workaround**: use `std.url.push_with_query`, which adds the separator. `add_param` in `blood/catalog/views.blood` wraps it.
+
 ---
 
 ## 4. Building and deploying

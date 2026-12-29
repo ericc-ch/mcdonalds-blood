@@ -30,6 +30,13 @@ pub fn draw_sprite_tile(sub_idx: u16, size_cls: str, label: str, mut v: web.View
     }
 }
 
+/// Adds `key=value` to a URL that may already have parameters. `std.url.push_query` would leave out the `?` or `&`.
+priv fn add_param(mut url: str, key: str, val: str) {
+    let out = ""
+    std.url.push_with_query(mut out, url, key, val)
+    url = out
+}
+
 /// Builds a query URL for subcategory/search facet toggles while preserving all other active filters.
 pub fn build_filter_url(base_path: str, fq: FilterQuery, key: str, val: str, toggle_off: bool) -> str {
     let q = fq.q
@@ -64,16 +71,16 @@ pub fn build_filter_url(base_path: str, fq: FilterQuery, key: str, val: str, tog
     }
 
     let out = base_path.clone()
-    if q != "" { std.url.push_query(mut out, "q", q) }
-    if cat != "" && base_path == "/s" { std.url.push_query(mut out, "cat", cat) }
-    if sys != "" { std.url.push_query(mut out, "sys", sys) }
-    if mat != "" { std.url.push_query(mut out, "mat", mat) }
-    if sz != "" { std.url.push_query(mut out, "size", sz) }
-    if sp != "" { std.url.push_query(mut out, "spec", sp) }
-    if fin != "" { std.url.push_query(mut out, "fin", fin) }
-    if stk { std.url.push_query(mut out, "stock", "1") }
-    if srt != "" && srt != "default" { std.url.push_query(mut out, "sort", srt) }
-    if pg > 1u32 { std.url.push_query(mut out, "page", "$pg") }
+    if q != "" { add_param(mut out, "q", q) }
+    if cat != "" && base_path == "/s" { add_param(mut out, "cat", cat) }
+    if sys != "" { add_param(mut out, "sys", sys) }
+    if mat != "" { add_param(mut out, "mat", mat) }
+    if sz != "" { add_param(mut out, "size", sz) }
+    if sp != "" { add_param(mut out, "spec", sp) }
+    if fin != "" { add_param(mut out, "fin", fin) }
+    if stk { add_param(mut out, "stock", "1") }
+    if srt != "" && srt != "default" { add_param(mut out, "sort", srt) }
+    if pg > 1u32 { add_param(mut out, "page", "$pg") }
     out
 }
 
@@ -526,7 +533,7 @@ priv fn draw_facet_rail(base_path: str, fq: FilterQuery, res: FilterResult, mut 
             v.h2 { v => v.class("rail-heading"); v.text("Filter Specifications") }
             if has_any {
                 let clear_url = base_path.clone()
-                if fq.q != "" { std.url.push_query(mut clear_url, "q", fq.q) }
+                if fq.q != "" { add_param(mut clear_url, "q", fq.q) }
                 v.a(clear_url) { v =>
                     v.class("facet-clear")
                     v.text("Clear all")
@@ -1051,13 +1058,13 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                 v.div { v =>
                     v.class("pdp-links")
                     let compare_url = "/c/${cat.slug}/${sub.slug}"
-                    std.url.push_query(mut compare_url, "size", s.size_label)
+                    add_param(mut compare_url, "size", s.size_label)
                     v.a(compare_url) { v =>
                         v.class("btn-secondary btn-full")
                         v.text("Compare all ${s.size_label} ${sub.name}")
                     }
                     let qo_url = "/quick-order"
-                    std.url.push_query(mut qo_url, "prefill", s.part_number)
+                    add_param(mut qo_url, "prefill", s.part_number)
                     v.a(qo_url) { v =>
                         v.class("btn-ghost btn-full")
                         v.text("Open in Bulk Quick Order")

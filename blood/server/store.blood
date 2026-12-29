@@ -245,47 +245,55 @@ pub fn load_live_sku_by_part(mut db: bsqlite.Database, idx: catalog.CatalogIndex
     Option<(u32, catalog.Sku)>.Some((if id_u32 > 0u32 { id_u32 - 1u32 } else { 0u32 }, sku))
 }
 
-/// Live indexed SQLite query for subcategory page benchmarking (`?mode=db`) against all 1,000,000 rows in `bsqlite`.
-pub fn query_sub_page_sql(mut db: bsqlite.Database, sub_idx: u16, sort_mode: str, page: u32) -> (u32, Vec<u32>) needs { std.sys.Fs, std.sys.Stdio } {
+/// True when `query_sub_page_sql` gives the same result as the in-memory index. The table holds only ids for
+/// sizes and lengths, so it cannot sort by them, and it has no text to search.
+pub fn sql_can_answer(fq: catalog.FilterQuery) -> bool {
+    fq.q == "" && (fq.sort == "default" || fq.sort == "price_asc" || fq.sort == "price_desc")
+}
+
+/// Live SQL query for one page of a subcategory (`?mode=db`), with the same filters as the in-memory index.
+pub fn query_sub_page_sql(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sub_idx: u16, fq: catalog.FilterQuery, page: u32) -> (u32, Vec<u32>) needs { std.sys.Fs, std.sys.Stdio } {
+    let cond = "sub_idx = ?"
+    let args: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.Int(sub_idx.to_i64())]
+    // An unknown name becomes -1, which matches nothing.
+    if fq.system != "" {
+        cond = "$cond AND sys_id = ?"
+        args.push(bsqlite.OwnedVal.Int(if fq.system == "Inch" { 0i64 } else if fq.system == "Metric" { 1i64 } else { -1i64 }))
+    }
+    let named = [
+        ("mat_id", fq.material.clone(), idx.mat_by_name.lookup_str(fq.material)),
+        ("size_id", fq.size.clone(), idx.size_by_name.lookup_str(fq.size)),
+        ("spec_a_id", fq.spec_a.clone(), idx.spec_a_by_name.lookup_str(fq.spec_a)),
+        ("fin_id", fq.finish.clone(), idx.fin_by_name.lookup_str(fq.finish)),
+    ]
+    for i in 0u64..named.len() {
+        let (col, name, id) = named[i]
+        if name != "" {
+            cond = "$cond AND $col = ?"
+            args.push(bsqlite.OwnedVal.Int(match id { .Some(v) => v.to_i64(), .None => -1i64 }))
+        }
+    }
+    if fq.in_stock_only { cond = "$cond AND (flags & 1) = 1" }
+
+    let order = if fq.sort == "price_asc" { "price_cents ASC, id ASC" } else if fq.sort == "price_desc" { "price_cents DESC, id ASC" } else { "id ASC" }
     let page_size: u32 = 60u32
-    let p = if page < 1u32 { 1u32 } else { page }
-    let offset = ((p - 1u32) * page_size).to_i64()
-
-    let cnt_rs = try {
-        db.query_params("SELECT COUNT(*) FROM skus WHERE sub_idx = ?;", [bsqlite.OwnedVal.Int(sub_idx.to_i64())])?
+    try {
+        let cnt_rs = db.query_params("SELECT COUNT(*) FROM skus WHERE $cond;", args)?
+        let total = if cnt_rs.cell(0u64, 0u64) is .Some(v) { (v.as_i64() ?? 0i64).to_u32() } else { 0u32 }
+        args.push(bsqlite.OwnedVal.Int(((page - 1u32) * page_size).to_i64()))
+        let rs = db.query_params("SELECT id FROM skus WHERE $cond ORDER BY $order LIMIT 60 OFFSET ?;", args)?
+        let out: Vec<u32> = Vec.with_capacity<u32>(rs.len())
+        for i in 0u64..rs.len() {
+            // Rows are numbered from 1, the index from 0.
+            if rs.rows[i].vals[0u64].as_i64() is .Some(id) { out.push(id.to_u32() - 1u32) }
+        }
+        (total, out)
     } catch {
         e => {
-            std.sys.Stdio.eprintln("bsqlite error (query_sub_page_sql count): ${bsqlite.error_text(e)}")
-            return (0u32, [])
+            std.sys.Stdio.eprintln("bsqlite error (query_sub_page_sql): ${bsqlite.error_text(e)}")
+            (0u32, [])
         }
     }
-    let total: u32 = if cnt_rs.len() > 0u64 {
-        if cnt_rs.cell(0u64, 0u64) is .Some(v) { (v.as_i64() ?? 0i64).to_u32() } else { 0u32 }
-    } else {
-        0u32
-    }
-
-    let sql = if sort_mode == "price_asc" {
-        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY price_cents ASC LIMIT 60 OFFSET ?;"
-    } else if sort_mode == "price_desc" {
-        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY price_cents DESC LIMIT 60 OFFSET ?;"
-    } else {
-        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY id ASC LIMIT 60 OFFSET ?;"
-    }
-    let rs = try {
-        db.query_params(sql, [bsqlite.OwnedVal.Int(sub_idx.to_i64()), bsqlite.OwnedVal.Int(offset)])?
-    } catch {
-        e => {
-            std.sys.Stdio.eprintln("bsqlite error (query_sub_page_sql rows): ${bsqlite.error_text(e)}")
-            return (total, [])
-        }
-    }
-    let out: Vec<u32> = Vec.with_capacity<u32>(rs.len())
-    for i in 0u64..rs.len() {
-        let id_v = (rs.rows[i].vals[0u64].as_i64() ?? 1i64).to_u32()
-        if id_v > 0u32 { out.push(id_v - 1u32) }
-    }
-    (total, out)
 }
 
 /// Loads the packs sold today per regional hub `[IL, NJ, GA, OH, CA]` from `bsqlite`.

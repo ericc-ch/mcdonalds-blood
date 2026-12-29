@@ -946,9 +946,9 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 let canon = "/c/${cat.slug}/${sub.slug}"
                 let fq = parse_filter_query(params, cat_slug, sub_slug)
                 // Live 1,000,000-row bsqlite SQL comparison mode (`?mode=db`)
-                if db_mode {
-                    let (db_total, db_skus) = query_sub_page_sql(mut h.db, sub.idx, fq.sort, fq.page)
+                if db_mode && sql_can_answer(fq) {
                     let base_res = h.idx.filter_and_facet(fq)
+                    let (db_total, db_skus) = query_sub_page_sql(mut h.db, h.idx, sub.idx, fq, base_res.page)
                     let db_res = catalog.FilterResult {
                         total_matches: db_total,
                         page: base_res.page,

@@ -38,6 +38,9 @@ check 'request with 60 headers' 200 "$(seq 60 | sed 's/.*/X-Extra-&: 1/' | statu
 full="$(curl -s "$B/" | wc -c)"
 check 'a header cannot swap a cached page for a fragment' "$full" "$(curl -s -H 'X-Partial: 1' "$B/" | wc -c)"
 
+filter="$(curl -s "$B/c/fasteners/socket-head-screws" | grep -o 'href="[^"]*mat=Brass"' | cut -d'"' -f2)"
+check 'filter link works' 200 "$(status "$B$filter")"
+
 # Numbers too large for the arithmetic behind them used to stop the server.
 check 'huge page number' 200 "$(status "$B/s?page=4294967295")"
 check 'huge page number, SQL mode' 200 "$(status "$B/c/fasteners/socket-head-screws?mode=db&page=4294967295")"

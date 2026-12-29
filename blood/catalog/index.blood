@@ -834,7 +834,6 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
     let seen_cat_ids: Vec<u16> = []
     let total_matches: u32 = 0u32
     let streamed_page: Vec<u32> = Vec.with_capacity<u32>(60u64)
-    let first_page_fallback: Vec<u32> = Vec.with_capacity<u32>(60u64)
     let matched_all: Vec<u32> = []
     let has_masks = !masks.is_empty()
 
@@ -922,9 +921,6 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
                             if total_matches >= win_start && total_matches < win_end {
                                 streamed_page.push(cur)
                             }
-                            if first_page_fallback.len() < 60u64 {
-                                first_page_fallback.push(cur)
-                            }
                         }
                         total_matches = total_matches + 1u32
                     }
@@ -956,9 +952,6 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
                             if total_matches >= win_start && total_matches < win_end {
                                 streamed_page.push(cur)
                             }
-                            if first_page_fallback.len() < 60u64 {
-                                first_page_fallback.push(cur)
-                            }
                         }
                         total_matches = total_matches + 1u32
                     }
@@ -969,7 +962,12 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
     }
 
     let total_pages = if total_matches == 0u32 { 1u32 } else { (total_matches + page_size - 1u32) / page_size }
-    let clamped_page = std.num.clamp(req_page, 1u32, total_pages)
+    if req_page > total_pages {
+        // Past the end: show the last page.
+        let last = fq.clone()
+        last.page = total_pages
+        return idx.filter_and_facet(last)
+    }
 
     let page_skus: Vec<u32> = if need_sort {
         let sort_mode = fq.sort
@@ -986,13 +984,11 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
                 matched_all.sort_by_key { si => idx.len_mm[idx.sku_len[si.to_u64()].to_u64()] }
             }
         }
-        let start_i = ((clamped_page - 1u32) * page_size).to_u64()
+        let start_i = ((req_page - 1u32) * page_size).to_u64()
         let end_i = std.num.min(start_i + (page_size.to_u64()), matched_all.len())
         if start_i < end_i { matched_all.slice(start_i, end_i) } else { [] }
-    } else if !streamed_page.is_empty() || total_matches == 0u32 {
-        streamed_page
     } else {
-        first_page_fallback
+        streamed_page
     }
 
     // Assemble facet groups (preserving zero-count disabled states!)
@@ -1116,7 +1112,7 @@ pub fn CatalogIndex.filter_and_facet(idx: CatalogIndex, fq: FilterQuery) -> Filt
 
     FilterResult {
         total_matches: total_matches,
-        page: clamped_page,
+        page: req_page,
         page_size: page_size,
         total_pages: total_pages,
         sku_indices: page_skus,
