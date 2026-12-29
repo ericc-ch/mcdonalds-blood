@@ -6,6 +6,7 @@ Workspace {
         "blood/solid",
         "blood/catalog",
         "blood/cad3d",
+        "blood/diner",
         "blood/ssg",
         "blood/server",
     ]
@@ -16,6 +17,7 @@ Workspace {
         "blood/solid",
         "blood/catalog",
         "blood/cad3d",
+        "blood/diner",
         "blood/ssg",
         "blood/server",
     ]

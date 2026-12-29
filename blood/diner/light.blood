@@ -1,0 +1,66 @@
+/// Light on the floor, worked out once: how open each spot is, and where the sun gets in.
+namespace diner
+
+const LIGHT_W: u64 = 288u64
+const LIGHT_H: u64 = 208u64
+
+/// Towards the sun, in the south-west. The shader has the same numbers.
+fn sunward() -> math.Vec3 { vec3(-0.52, 0.62, 0.59).normalize_or_zero() }
+
+/// 1 inside `lo..hi`, fading to 0 over 6 cm.
+priv fn between(v: f32, lo: f32, hi: f32) -> f32 {
+    std.f32.max(0.0, std.f32.min(1.0, std.f32.min(v - lo, hi - v) / 0.06))
+}
+
+/// How much sun reaches a spot on the floor through the windows, with an empty room.
+priv fn through_windows(p: math.Vec3, sun: math.Vec3) -> f32 {
+    let to_west = (WEST - p.x) / sun.x
+    let to_south = (SOUTH - p.z) / sun.z
+    if to_west < to_south {
+        let hit = p.add(sun.scale(to_west))
+        let bar = std.f32.abs(std.f32.fract((hit.z + 2.4) / 1.6 + 0.5) - 0.5) * 1.6
+        between(hit.z, -2.4, 5.6) * between(hit.y, 0.88, 2.62) * std.f32.min(1.0, bar / 0.07)
+    } else {
+        let hit = p.add(sun.scale(to_south))
+        let bar = std.f32.abs(std.f32.fract((hit.x + 8.4) / 1.65 + 0.5) - 0.5) * 1.65
+        let window = between(hit.x, -8.4, 4.8) * between(hit.y, 0.53, 2.62) * std.f32.min(1.0, bar / 0.07)
+        std.f32.max(window, between(hit.x, 5.7, 7.7) * between(hit.y, 0.0, 2.45))
+    }
+}
+
+/// Appends rows `from..to` of the light map as RGBA: openness, sun past the walls, sun past the furniture too.
+fn light_rows(solids: [math.Aabb], from: u64, to: u64, mut out: Vec<u8>) {
+    let sun = sunward()
+    for row in from..to {
+        let z = NORTH + (row.to_f32() + 0.5) / LIGHT_H.to_f32() * (SOUTH - NORTH)
+        for col in 0u64..LIGHT_W {
+            let x = WEST + (col.to_f32() + 0.5) / LIGHT_W.to_f32() * (EAST - WEST)
+            let open = 1.0
+            for i in 0u64..solids.len() {
+                let s = solids[i]
+                let dx = std.f32.max(0.0, std.f32.max(s.min.x - x, x - s.max.x))
+                let dz = std.f32.max(0.0, std.f32.max(s.min.z - z, z - s.max.z))
+                let gap = std.f32.sqrt(dx * dx + dz * dz)
+                if gap < 0.5 {
+                    let k = 1.0 - gap * 2.0
+                    open = open * (1.0 - 0.5 * k * k)
+                }
+            }
+            let window = through_windows(vec3(x, 0.0, z), sun)
+            let clear = window
+            if window > 0.0 {
+                let ray = math.Ray.new(vec3(x, 0.01, z), sun)
+                for i in 0u64..solids.len() {
+                    if solids[i].max.y < 2.5 && ray.intersect_aabb(solids[i]) is .Some(_) {
+                        clear = 0.0
+                        break
+                    }
+                }
+            }
+            out.push((open * 255.0).to_u8())
+            out.push((window * 255.0).to_u8())
+            out.push((clear * 255.0).to_u8())
+            out.push(255u8)
+        }
+    }
+}

@@ -1,0 +1,193 @@
+/// The menu, as things on a tray. Each stands on y = 0 around the origin and is 8 to 16 cm wide.
+namespace diner
+
+/// What an item is called in nav.js, in `public/kiosk.svg` and here.
+priv const DISHES: [str; 11] =
+    ["tall-burger", "burger", "wrap", "cup", "bottle", "cone", "flurry", "nuggets", "fries", "rings", "washers"]
+
+fn dish_named(name: str) -> Option<u64> {
+    for i in 0u64..DISHES.len() {
+        if DISHES[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+/// What the tray says after a bite.
+fn dish_taste(dish: u64) -> str {
+    match dish {
+        0u64 => "Crunchy. That was the all-steel patty.",
+        1u64 => "A quarter-inch of flavor, 20 threads per inch.",
+        2u64 => "Holds its sauce at 150 psi, as promised.",
+        3u64 => "Refreshing. Also, not a drink.",
+        4u64 => "You have 24 hours to finish chewing.",
+        5u64 => "Springy, with a hint of music wire.",
+        6u64 => "Fresh chips. Mind the burrs.",
+        7u64 => "Hexagonal. You can taste the corners.",
+        8u64 => "Black oxide. Extra crispy.",
+        9u64 => "It seals beautifully on the way down.",
+        _ => "Nothing comes loose now.",
+    }
+}
+
+priv const BUN: u32 = 0xdd9540u32
+priv const LETTUCE: u32 = 0x5fa83cu32
+priv const CHEESE: u32 = 0xffc72cu32
+priv const STEEL: u32 = 0xb4bcc2u32
+priv const RED: u32 = 0xda291cu32
+priv const PAPER: u32 = 0xf4f1eau32
+
+fn Mesh.dish(mut m: Mesh, dish: u64) {
+    match dish {
+        0u64 => m.burger(true),
+        1u64 => m.burger(false),
+        2u64 => m.wrap(),
+        3u64 => m.cup(),
+        4u64 => m.bottle(),
+        5u64 => m.cone(),
+        6u64 => m.flurry(),
+        7u64 => m.nuggets(),
+        8u64 => m.fries(),
+        9u64 => m.rings(),
+        _ => m.washers(),
+    }
+}
+
+priv fn Mesh.bun_top(mut m: Mesh, y: f32) {
+    m.lathe(0.0, 0.0, [
+        (0.0, y), (0.054, y), (0.058, y + 0.008), (0.055, y + 0.02), (0.044, y + 0.032), (0.025, y + 0.04), (0.0, y + 0.043),
+    ], 18u32, true, ink(BUN, GLOSS))
+    // Sesame nuts
+    for i in 0u32..7u32 {
+        let a = i.to_f32() * 2.4
+        let r = 0.008 + 0.0045 * i.to_f32()
+        let (s, c) = std.f32.sin_cos(a)
+        m.nut(c * r, y + 0.041 - r * r * 7.5, s * r, 0.0048, 0.004, ink(0xfff3d6u32, GLOSS))
+    }
+}
+
+priv fn Mesh.leaf(mut m: Mesh, y: f32) {
+    m.lathe(0.0, 0.0, [(0.0, y), (0.062, y - 0.004), (0.064, y + 0.002), (0.0, y + 0.006)], 9u32, false, ink(LETTUCE, MATTE))
+}
+
+priv fn Mesh.burger(mut m: Mesh, tall: bool) {
+    let bun = ink(BUN, GLOSS)
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.05, 0.0), (0.056, 0.007), (0.054, 0.018), (0.0, 0.018)], 18u32, true, bun)
+    let y = 0.018
+    for i in 0u32..(if tall { 2u32 } else { 1u32 }) {
+        m.leaf(y + 0.003)
+        m.nut(0.0, y + 0.008, 0.0, 0.059, 0.02, ink(STEEL, METAL))
+        m.crate(0.0, y + 0.028, 0.0, 0.084, 0.003, 0.084, 0.0, ink(CHEESE, GLOSS))
+        y = y + 0.031
+        if tall && i == 0u32 {
+            m.can(0.0, y, 0.0, 0.054, 0.011, 18u32, bun)
+            y = y + 0.011
+        }
+    }
+    m.leaf(y + 0.003)
+    m.bun_top(y + 0.007)
+}
+
+priv fn Mesh.wrap(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.02, 0.0), (0.031, 0.06), (0.0, 0.06)], 16u32, true, ink(RED, GLOSS))
+    m.lathe(0.0, 0.0, [(0.03, 0.055), (0.032, 0.062), (0.036, 0.1), (0.03, 0.108), (0.02, 0.104)], 16u32, true, ink(0xedcf95u32, MATTE))
+    m.ring(0.0, 0.106, 0.0, 0.017, 0.006, ink(0x3c4247u32, GLOSS))
+    m.lathe(0.0, 0.0, [(0.012, 0.1), (0.026, 0.118), (0.0, 0.112)], 7u32, false, ink(LETTUCE, MATTE))
+}
+
+priv fn Mesh.cup(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.03, 0.0), (0.04, 0.12), (0.0, 0.12)], 20u32, true, ink(RED, GLOSS))
+    m.lathe(0.0, 0.0, [(0.0345, 0.045), (0.0381, 0.088)], 20u32, true, ink(CHEESE, GLOSS))
+    m.lathe(0.0, 0.0, [(0.043, 0.118), (0.043, 0.127), (0.036, 0.133), (0.0, 0.133)], 20u32, true, ink(PAPER, GLOSS))
+    // The straw is a bolt.
+    m.rod(vec3(0.01, 0.12, 0.0), vec3(0.024, 0.19, 0.0), 0.004, ink(STEEL, METAL))
+    m.nut(0.024, 0.186, 0.0, 0.009, 0.008, ink(STEEL, METAL))
+}
+
+priv fn Mesh.bottle(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [
+        (0.0, 0.0), (0.028, 0.0), (0.03, 0.004), (0.03, 0.082), (0.024, 0.094), (0.012, 0.098),
+    ], 18u32, true, ink(0x1f78c8u32, GLOSS))
+    m.lathe(0.0, 0.0, [(0.0306, 0.022), (0.0306, 0.062)], 18u32, true, ink(PAPER, MATTE))
+    m.can(0.0, 0.096, 0.0, 0.013, 0.014, 12u32, ink(0x22272bu32, GLOSS))
+    m.lathe(0.0, 0.0, [(0.008, 0.11), (0.002, 0.135), (0.0, 0.135)], 10u32, true, ink(RED, GLOSS))
+}
+
+priv fn Mesh.cone(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.006, 0.0), (0.027, 0.075), (0.0, 0.075)], 12u32, false, ink(BUN, MATTE))
+    // One long coil, narrowing to the tip.
+    let wire = ink(0xe3e8ebu32, METAL)
+    let last = vec3(0.028, 0.076, 0.0)
+    for i in 1u32..73u32 {
+        let t = i.to_f32() / 72.0
+        let (s, c) = std.f32.sin_cos(t * std.f32.PI * 10.0)
+        let r = 0.028 * (1.0 - t * 0.9)
+        let next = vec3(c * r, 0.076 + t * 0.06, s * r)
+        m.rod(last, next, 0.0036, wire)
+        last = next
+    }
+}
+
+priv fn Mesh.flurry(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.03, 0.0), (0.041, 0.085), (0.0, 0.085)], 20u32, true, ink(CHEESE, GLOSS))
+    m.lathe(0.0, 0.0, [(0.033, 0.022), (0.0385, 0.062)], 20u32, true, ink(PAPER, MATTE))
+    m.lathe(0.0, 0.0, [(0.041, 0.083), (0.036, 0.1), (0.02, 0.112), (0.0, 0.115)], 14u32, true, ink(0xf6f8f9u32, GLOSS))
+    for i in 0u32..6u32 {
+        let a = i.to_f32() * 1.9
+        let (s, c) = std.f32.sin_cos(a)
+        let r = 0.012 + 0.0025 * i.to_f32()
+        let color = if i % 2u32 == 0u32 { ink(0x8c959bu32, METAL) } else { ink(0xd49a2au32, METAL) }
+        m.ring(c * r, 0.11 - r * 0.2, s * r, 0.006, 0.0016, color)
+    }
+    m.rod(vec3(-0.01, 0.08, 0.0), vec3(-0.03, 0.17, 0.0), 0.005, ink(RED, GLOSS))
+}
+
+priv fn Mesh.nuggets(mut m: Mesh) {
+    m.lathe(0.0, 0.0, [(0.0, 0.0), (0.05, 0.0), (0.062, 0.05), (0.057, 0.05), (0.046, 0.006), (0.0, 0.006)], 4u32, false, ink(RED, GLOSS))
+    for i in 0u32..9u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 2.39)
+        let r = 0.0125 * std.f32.sqrt(i.to_f32())
+        m.nut(c * r, 0.03 + (i % 3u32).to_f32() * 0.006, s * r, 0.0145, 0.013, ink(if i % 2u32 == 0u32 { 0xe8ab4fu32 } else { 0xdc9a3cu32 }, GLOSS))
+    }
+}
+
+priv fn Mesh.fries(mut m: Mesh) {
+    m.block(vec3(-0.036, 0.0, -0.016), vec3(0.036, 0.07, 0.016), 0.004, ink(RED, GLOSS))
+    m.sign_disc(0.0, 0.036, 0.0165, 0.017)
+    for i in 0u32..14u32 {
+        let k = i.to_f32()
+        let x = -0.029 + 0.0098 * (i % 7u32).to_f32()
+        let z = if i < 7u32 { -0.007 } else { 0.007 }
+        let top = 0.108 + 0.018 * std.f32.sin(k * 2.7)
+        let foot = vec3(x, 0.05, z)
+        let head = vec3(x * 1.35, top, z * 1.4)
+        m.rod(foot, head, 0.0032, ink(0x2f3336u32, METAL))
+        m.can(head.x, head.y, head.z, 0.0062, 0.005, 8u32, ink(0x3b4044u32, METAL))
+    }
+}
+
+/// The hex mark on the front of a carton.
+priv fn Mesh.sign_disc(mut m: Mesh, x: f32, y: f32, z: f32, r: f32) {
+    let c = ink(CHEESE, GLOSS)
+    for i in 0u32..6u32 {
+        let a = i.to_f32() * std.f32.PI / 3.0 + std.f32.PI / 6.0
+        let (s0, c0) = std.f32.sin_cos(a)
+        let (s1, c1) = std.f32.sin_cos(a + std.f32.PI / 3.0)
+        m.tri(vec3(x, y, z), vec3(x + c0 * r, y + s0 * r, z), vec3(x + c1 * r, y + s1 * r, z), math.Vec3.Z, c)
+    }
+}
+
+priv fn Mesh.rings(mut m: Mesh) {
+    for i in 0u32..5u32 {
+        let k = i.to_f32()
+        let color = if i == 4u32 { ink(0x24282bu32, GLOSS) } else { ink(if i % 2u32 == 0u32 { 0xd98a2bu32 } else { 0xe8ab4fu32 }, MATTE) }
+        m.ring(0.003 * std.f32.sin(k * 2.0), 0.009 + k * 0.0165, 0.003 * std.f32.cos(k * 2.6), 0.042 - k * 0.0045, 0.0088, color)
+    }
+}
+
+priv fn Mesh.washers(mut m: Mesh) {
+    for i in 0u32..4u32 {
+        let y = i.to_f32() * 0.0075
+        let x = 0.004 * std.f32.sin(i.to_f32() * 2.2)
+        m.lathe(x, 0.0, [(0.014, y), (0.034, y), (0.034, y + 0.006), (0.014, y + 0.006), (0.014, y)], 20u32, true, ink(STEEL, METAL))
+    }
+}

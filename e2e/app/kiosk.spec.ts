@@ -1,7 +1,10 @@
 import { type Page } from "@playwright/test";
-import { cartCount, cents, expect, expectNoReload, markDocument, test } from "./helpers";
+import { cartCount, cents, expect, expectNoReload, markDocument, test, withoutWebGL } from "./helpers";
 
 const logo = (page: Page) => page.locator(".brand");
+// The 3D restaurant around it has its own tests, in restaurant.spec.ts.
+test.beforeEach(({ page }) => withoutWebGL(page));
+
 const settled = (page: Page) => page.waitForFunction(() => !document.documentElement.dataset.camera);
 
 test("one click on the logo goes home, and the name slips for a moment", async ({ page }) => {
@@ -16,9 +19,15 @@ test("one click on the logo goes home, and the name slips for a moment", async (
 
 test("the logo cools off one guess at a time", async ({ page }) => {
   await page.goto("/");
+  // Each name only shows for a moment, so write them down as they come.
+  await logo(page).evaluate((brand) => {
+    const names: string[] = [];
+    Object.assign(window, { names });
+    new MutationObserver(() => names.push(brand.getAttribute("aria-label")!)).observe(brand, { attributeFilter: ["aria-label"] });
+  });
   for (let i = 0; i < 3; i++) await logo(page).click();
-  await expect(logo(page)).toHaveAccessibleName("McMustard");
-  for (const name of ["McWrench", "McDougal", "McDonnell"]) await expect(logo(page)).toHaveAccessibleName(name);
+  const names = () => page.evaluate(() => (window as unknown as { names: string[] }).names);
+  await expect.poll(names).toEqual(["McDougal", "McWrench", "McMustard", "McWrench", "McDougal", "McDonnell"]);
   await expect(page).toHaveURL("/");
 });
 

@@ -1,0 +1,109 @@
+/// Every sound in the restaurant, computed rather than recorded.
+namespace diner
+
+const SAMPLE_RATE: u32 = 22_050u32
+
+/// In the order of their ids.
+const SOUNDS: [Sound; 9] = [.Tap, .Footstep, .Crunch, .Chime, .Fryer, .Whoosh, .Nuts, .Slip, .Fanfare]
+
+fn sound_id(sound: Sound) -> u32 {
+    for i in 0u64..SOUNDS.len() {
+        if SOUNDS[i] == sound { return i.to_u32() + 1u32 }
+    }
+    0u32
+}
+
+fn loudness(sound: Sound) -> f32 {
+    match sound {
+        .Footstep => 0.16,
+        .Fryer => 0.1,
+        .Whoosh => 0.3,
+        .Tap => 0.3,
+        _ => 0.45,
+    }
+}
+
+/// White noise, the same every time.
+struct Noise {
+    seed: u32
+}
+
+fn Noise.next(mut n: Noise) -> f32 {
+    n.seed = n.seed ^ (n.seed << 13u32)
+    n.seed = n.seed ^ (n.seed >> 17u32)
+    n.seed = n.seed ^ (n.seed << 5u32)
+    (n.seed >> 8u32).to_f32() / 8_388_608.0 - 1.0
+}
+
+/// A struck piece of metal: a few tones that do not quite agree.
+priv fn ping(t: f32, hz: f32, decay: f32) -> f32 {
+    if t < 0.0 { return 0.0 }
+    let w = t * hz * std.f32.PI * 2.0
+    (std.f32.sin(w) + 0.6 * std.f32.sin(w * 2.76) + 0.35 * std.f32.sin(w * 5.4)) * std.f32.exp(-t * decay) * 0.5
+}
+
+priv fn length_of(sound: Sound) -> f32 {
+    match sound {
+        .Tap => 0.09,
+        .Footstep => 0.1,
+        .Crunch => 0.34,
+        .Chime => 1.5,
+        .Fryer => 0.9,
+        .Whoosh => 1.1,
+        .Nuts => 0.7,
+        .Slip => 0.7,
+        .Fanfare => 1.6,
+    }
+}
+
+fn samples_of(sound: Sound) -> Vec<f32> {
+    let n = (length_of(sound) * SAMPLE_RATE.to_f32()).to_u64()
+    let out: Vec<f32> = []
+    let noise = Noise { seed: 0x9e37_79b9u32 }
+    let low = 0.0
+    let angle = 0.0
+    for i in 0u64..n {
+        let t = i.to_f32() / SAMPLE_RATE.to_f32()
+        let k = i.to_f32() / n.to_f32()
+        let white = noise.next()
+        out.push(match sound {
+            .Tap => ping(t, 1250.0, 60.0),
+            .Footstep => {
+                low = low + (white - low) * 0.16
+                low * std.f32.exp(-t * 55.0) * 2.4
+            }
+            .Crunch => {
+                let bursts = std.f32.exp(-std.f32.fract(t * 14.0) * 5.0)
+                white * bursts * std.f32.exp(-t * 9.0) * 0.6 + ping(t, 2100.0, 16.0) * 0.5 + ping(t - 0.09, 2750.0, 18.0) * 0.4
+            }
+            .Chime => ping(t, 784.0, 3.4) * 0.7 + ping(t - 0.42, 587.0, 2.6) * 0.8,
+            .Fryer => {
+                let on = std.f32.fract(t / 0.3) < 0.5
+                if on { std.f32.sin(t * 2050.0 * std.f32.PI * 2.0) } else { 0.0 }
+            }
+            .Whoosh => {
+                low = low + (white - low) * (0.03 + 0.25 * std.f32.sin(k * std.f32.PI))
+                low * std.f32.sin(k * std.f32.PI)
+            }
+            .Nuts => {
+                let sum = 0.0
+                for j in 0u32..9u32 {
+                    let at = std.f32.fract(j.to_f32() * 0.618) * 0.42
+                    sum = sum + ping(t - at, 1700.0 + 310.0 * j.to_f32(), 26.0) * 0.32
+                }
+                sum
+            }
+            .Slip => {
+                angle = angle + (1500.0 - 1050.0 * k) * std.f32.PI * 2.0 / SAMPLE_RATE.to_f32()
+                std.f32.sin(angle) * (1.0 - k) * 0.5
+            }
+            .Fanfare => {
+                let notes: [f32; 5] = [523.0, 659.0, 784.0, 1046.0, 1318.0]
+                let sum = 0.0
+                for j in 0u64..5u64 { sum = sum + ping(t - j.to_f32() * 0.12, notes[j], 4.0) * 0.4 }
+                sum
+            }
+        })
+    }
+    out
+}

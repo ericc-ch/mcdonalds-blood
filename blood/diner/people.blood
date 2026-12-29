@@ -1,0 +1,184 @@
+/// Staff and customers. A person is ten parts, turned at the joints every frame.
+namespace diner
+
+/// The parts, each with its joint at the origin. The tinted ones are white here.
+@derive(Copy)
+struct Body {
+    torso: Range
+    head: Range
+    hair: Range
+    cap: Range
+    sleeve: Range
+    forearm: Range
+    thigh: Range
+    shin: Range
+}
+
+/// One model somewhere in the room.
+@derive(Copy)
+struct Draw {
+    part: Range
+    at: math.Transform
+    tint: math.Vec3
+}
+
+fn Body.build(mut m: Mesh) -> Body {
+    let white = ink(0xffffffu32, MATTE)
+    let dark = ink(0x2a2522u32, GLOSS)
+    let at = m.count
+    m.at = math.Transform.from_scale(vec3(1.0, 1.0, 0.62))
+    m.lathe(0.0, 0.0, [
+        (0.0, -0.06), (0.155, -0.05), (0.165, 0.0), (0.15, 0.14), (0.172, 0.3), (0.18, 0.38), (0.165, 0.445), (0.115, 0.49), (0.062, 0.51), (0.0, 0.51),
+    ], 20u32, true, white)
+    // Belt and buckle
+    m.lathe(0.0, 0.0, [(0.166, -0.045), (0.172, -0.04), (0.172, 0.0), (0.166, 0.005)], 20u32, true, dark)
+    m.reset()
+    m.crate(0.0, -0.04, -0.106, 0.045, 0.036, 0.008, 0.002, ink(0xb9c0c5u32, METAL))
+    m.at = math.Transform.from_scale(vec3(1.0, 1.0, 0.85))
+    m.ring(0.0, 0.505, 0.0, 0.062, 0.012, white)
+    m.reset()
+    let torso = m.since(at)
+
+    at = m.count
+    m.can(0.0, -0.07, 0.012, 0.047, 0.16, 14u32, white)
+    // Chin, cheeks, brow and the back of the head
+    m.at = math.Transform.from_scale(vec3(1.0, 1.0, 1.16))
+    m.lathe(0.0, 0.0, [
+        (0.0, 0.018), (0.032, 0.02), (0.058, 0.04), (0.077, 0.08), (0.087, 0.125), (0.09, 0.17), (0.088, 0.21), (0.074, 0.25), (0.045, 0.277), (0.0, 0.287),
+    ], 22u32, true, white)
+    m.reset()
+    // Nose
+    m.at = math.Transform.from_scale(vec3(0.62, 1.0, 1.0))
+    m.lathe(0.0, -0.098, [(0.0, 0.098), (0.022, 0.104), (0.02, 0.118), (0.011, 0.15), (0.0, 0.165)], 10u32, true, white)
+    m.reset()
+    // Lips
+    m.crate(0.0, 0.066, -0.089, 0.046, 0.0065, 0.012, 0.003, ink(0xb0625au32, MATTE))
+    m.crate(0.0, 0.074, -0.0905, 0.04, 0.0055, 0.012, 0.0025, ink(0x9c5048u32, MATTE))
+    for i in 0u32..2u32 {
+        let side = if i == 0u32 { -1.0 } else { 1.0 }
+        m.at = math.Transform.from_scale(vec3(1.0, 0.62, 0.5))
+        m.ball(side * 0.036, 0.155 / 0.62, -0.088 / 0.5, 0.0145, ink(0xf6f3eeu32, GLOSS))
+        m.reset()
+        m.at = math.Transform.from_scale(vec3(1.0, 1.0, 0.4))
+        m.ball(side * 0.035, 0.1545, -0.0945 / 0.4, 0.0068, ink(0x2b1c14u32, GLOSS))
+        m.reset()
+        // Eyebrow and ear
+        m.crate(side * 0.037, 0.172, -0.091, 0.034, 0.006, 0.014, 0.0025, ink(0x5a4438u32, MATTE))
+        m.at = math.Transform.from_scale(vec3(0.5, 1.0, 0.75))
+        m.ball(side * 0.091 / 0.5, 0.14, 0.008, 0.026, white)
+        m.reset()
+    }
+    let head = m.since(at)
+
+    at = m.count
+    // Higher in front than at the neck
+    m.at = math.Transform.from_rotation_translation(math.Quat.from_rotation_x(0.42), vec3(0.0, 0.172, 0.012))
+        .mul(math.Transform.from_translation(vec3(0.0, -0.17, 0.0)))
+    m.lathe(0.0, 0.0, [(0.088, 0.135), (0.1, 0.15), (0.103, 0.2), (0.094, 0.25), (0.065, 0.288), (0.03, 0.303), (0.0, 0.306)], 18u32, true, white)
+    m.reset()
+    let hair = m.since(at)
+
+    at = m.count
+    m.lathe(0.0, 0.0, [(0.098, 0.195), (0.106, 0.198), (0.107, 0.245), (0.09, 0.285), (0.05, 0.303), (0.0, 0.307)], 20u32, true, white)
+    m.crate(0.0, 0.2, -0.135, 0.15, 0.01, 0.12, 0.004, white)
+    m.ball(0.0, 0.307, 0.0, 0.009, white)
+    // Hair under the cap
+    m.lathe(0.0, 0.012, [(0.085, 0.12), (0.097, 0.13), (0.098, 0.2)], 18u32, true, ink(0x3a2a22u32, MATTE))
+    let cap = m.since(at)
+
+    at = m.count
+    m.lathe(0.0, 0.0, [
+        (0.0, -0.235), (0.05, -0.235), (0.055, -0.23), (0.056, -0.12), (0.056, -0.02), (0.05, 0.026), (0.032, 0.05), (0.0, 0.057),
+    ], 16u32, true, white)
+    let sleeve = m.since(at)
+    at = m.count
+    m.lathe(0.0, 0.0, [(0.0, -0.25), (0.024, -0.25), (0.034, -0.12), (0.039, 0.0), (0.04, 0.06), (0.0, 0.06)], 14u32, true, white)
+    // Hand: palm, fingers together, thumb
+    m.block(vec3(-0.014, -0.335, -0.035), vec3(0.014, -0.245, 0.035), 0.012, white)
+    m.block(vec3(-0.011, -0.4, -0.032), vec3(0.011, -0.325, 0.03), 0.009, white)
+    m.rod(vec3(0.0, -0.268, -0.03), vec3(0.0, -0.33, -0.052), 0.011, white)
+    let forearm = m.since(at)
+    at = m.count
+    m.lathe(0.0, 0.0, [(0.0, -0.44), (0.058, -0.43), (0.066, -0.25), (0.08, -0.05), (0.07, 0.04), (0.0, 0.06)], 16u32, true, white)
+    let thigh = m.since(at)
+    at = m.count
+    m.lathe(0.0, 0.0, [(0.0, -0.4), (0.05, -0.4), (0.053, -0.15), (0.06, 0.0), (0.045, 0.04), (0.0, 0.055)], 16u32, true, white)
+    m.crate(0.0, -0.45, -0.045, 0.094, 0.022, 0.265, 0.008, ink(0xd8d4ccu32, MATTE))
+    m.crate(0.0, -0.43, -0.04, 0.088, 0.065, 0.245, 0.028, dark)
+    let shin = m.since(at)
+    Body { torso, head, hair, cap, sleeve, forearm, thigh, shin }
+}
+
+@derive(Copy)
+struct Looks {
+    skin: u32
+    hair: u32
+    top: u32
+    legs: u32
+    /// Staff wear one.
+    cap: bool
+}
+
+@derive(Copy)
+struct Pose {
+    /// Where the feet are, or for someone sitting, the floor under the hips.
+    at: math.Vec3
+    yaw: f32
+    sitting: bool
+    /// Height of the seat.
+    seat: f32
+    /// How far through a stride, in radians.
+    stride: f32
+    /// 0 standing, 1 walking.
+    walk: f32
+    /// Arms: 0 down, 1 forward at the elbow.
+    reach: f32
+    /// 0 to 1: the right hand on its way to the mouth.
+    bite: f32
+    head_yaw: f32
+    head_pitch: f32
+}
+
+fn Pose.standing(at: math.Vec3, yaw: f32) -> Pose {
+    Pose { at, yaw, sitting: false, seat: 0.0, stride: 0.0, walk: 0.0, reach: 0.0, bite: 0.0, head_yaw: 0.0, head_pitch: 0.0 }
+}
+
+priv fn tint(rgb: u32) -> math.Vec3 {
+    let c = ink(rgb, MATTE)
+    vec3(c.r, c.g, c.b)
+}
+
+priv fn joint(x: f32, y: f32, z: f32, pitch: f32) -> math.Transform {
+    math.Transform.from_rotation_translation(math.Quat.from_rotation_x(pitch), vec3(x, y, z))
+}
+
+/// Adds the parts of one person to `out`. A person looks along -Z, like the camera.
+fn Body.pose(b: Body, p: Pose, looks: Looks, mut out: Vec<Draw>) {
+    let hips = if p.sitting { p.seat + 0.1 } else { 0.87 + 0.018 * p.walk * std.f32.cos(p.stride * 2.0) }
+    let root = math.Transform.from_rotation_translation(math.Quat.from_rotation_y(p.yaw), p.at.add(vec3(0.0, hips, 0.0)))
+    let (skin, top, legs) = (tint(looks.skin), tint(looks.top), tint(looks.legs))
+    out.push(Draw { part: b.torso, at: root, tint: top })
+
+    let turn = math.Quat.from_rotation_y(p.head_yaw).mul(math.Quat.from_rotation_x(p.head_pitch))
+    let head = root.mul(math.Transform.from_rotation_translation(turn, vec3(0.0, 0.565, -0.005)))
+    out.push(Draw { part: b.head, at: head, tint: skin })
+    out.push(if looks.cap { Draw { part: b.cap, at: head, tint: top } } else { Draw { part: b.hair, at: head, tint: tint(looks.hair) } })
+
+    let swing = std.f32.sin(p.stride) * p.walk
+    for i in 0u32..2u32 {
+        let side = if i == 0u32 { -1.0 } else { 1.0 }
+        // The right arm is the one that eats.
+        let bite = if i == 1u32 { p.bite } else { 0.0 }
+        let shoulder = root.mul(joint(side * 0.2, 0.415, 0.0, -side * swing * 0.6 + p.reach * 0.35 + bite * 0.34))
+        out.push(Draw { part: b.sleeve, at: shoulder, tint: top })
+        let elbow = shoulder.mul(joint(0.0, -0.245, 0.0, 0.12 + p.reach * 1.15 + bite * 1.45))
+        out.push(Draw { part: b.forearm, at: elbow, tint: skin })
+
+        let step = side * swing
+        let lift = if p.sitting { std.f32.PI * 0.5 } else { step * 0.55 }
+        let bend = if p.sitting { -std.f32.PI * 0.5 } else { -std.f32.max(0.0, -step) * 0.75 }
+        let hip = root.mul(joint(side * 0.09, 0.0, 0.0, lift))
+        out.push(Draw { part: b.thigh, at: hip, tint: legs })
+        out.push(Draw { part: b.shin, at: hip.mul(joint(0.0, -0.42, 0.0, bend)), tint: legs })
+    }
+}

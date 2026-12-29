@@ -16,6 +16,7 @@ COPY workspace.blood package.lock ./
 COPY vendor ./vendor
 COPY blood/cad3d/package.blood ./blood/cad3d/
 COPY blood/catalog/package.blood ./blood/catalog/
+COPY blood/diner/package.blood ./blood/diner/
 COPY blood/lettering/package.blood ./blood/lettering/
 COPY blood/server/package.blood ./blood/server/
 COPY blood/solid/package.blood ./blood/solid/

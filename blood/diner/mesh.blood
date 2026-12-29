@@ -1,0 +1,283 @@
+/// A small modelling kit. Everything in the restaurant is built from these shapes when the page opens.
+/// Units are metres, Y is up.
+namespace diner
+
+/// How a surface looks. The fragment shader gives each its own treatment; keep the numbers in step.
+priv const MATTE: f32 = 0.0
+priv const GLOSS: f32 = 1.0
+priv const METAL: f32 = 2.0
+/// Gives off its own light.
+priv const GLOW: f32 = 3.0
+priv const FLOOR_TILE: f32 = 4.0
+priv const WALL_TILE: f32 = 5.0
+priv const WOOD: f32 = 6.0
+priv const SKY: f32 = 7.0
+priv const CEILING_PANEL: f32 = 8.0
+priv const LEAF: f32 = 9.0
+
+const VERTEX_BYTES: u32 = 48u32
+
+@derive(Copy)
+struct Ink {
+    r: f32
+    g: f32
+    b: f32
+    mat: f32
+}
+
+/// `rgb` is `0xrrggbb`.
+fn ink(rgb: u32, mat: f32) -> Ink {
+    Ink {
+        r: ((rgb >> 16u32) & 255u32).to_f32() / 255.0,
+        g: ((rgb >> 8u32) & 255u32).to_f32() / 255.0,
+        b: (rgb & 255u32).to_f32() / 255.0,
+        mat,
+    }
+}
+
+/// The part of the sign atlas a surface shows, in 0..1.
+@derive(Copy)
+struct Patch {
+    u0: f32
+    v0: f32
+    u1: f32
+    v1: f32
+}
+
+/// Vertices from `first`, for one draw call.
+@derive(Copy)
+struct Range {
+    first: u32
+    count: u32
+}
+
+struct Mesh {
+    data: std.bytes.Bytes
+    count: u32
+    /// Where the next shapes go.
+    at: math.Transform
+}
+
+fn Mesh.new() -> Mesh {
+    Mesh { data: std.bytes.Bytes.with_capacity(6_000_000u64), count: 0u32, at: math.Transform.IDENTITY }
+}
+
+fn vec3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// Puts the next shapes at a point, turned `yaw` radians to the left.
+fn Mesh.place(mut m: Mesh, x: f32, y: f32, z: f32, yaw: f32) {
+    m.at = math.Transform.from_rotation_translation(math.Quat.from_rotation_y(yaw), vec3(x, y, z))
+}
+
+fn Mesh.reset(mut m: Mesh) { m.at = math.Transform.IDENTITY }
+
+/// Everything added since `first`.
+fn Mesh.since(m: Mesh, first: u32) -> Range { Range { first, count: m.count - first } }
+
+priv fn Mesh.vert(mut m: Mesh, p: math.Vec3, n: math.Vec3, c: Ink, u: f32, v: f32) {
+    let q = m.at.transform_point3(p)
+    let w = m.at.transform_vector3(n).normalize_or_zero()
+    let vals: [f32; 12] = [q.x, q.y, q.z, w.x, w.y, w.z, c.r, c.g, c.b, u, v, c.mat]
+    for i in 0u64..12u64 { m.data.push_u32_le(std.f32.to_bits(vals[i])) }
+    m.count += 1u32
+}
+
+priv const NO_PATCH: f32 = -1.0
+
+fn Mesh.tri(mut m: Mesh, a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, color: Ink) {
+    m.vert(a, n, color, NO_PATCH, NO_PATCH)
+    m.vert(b, n, color, NO_PATCH, NO_PATCH)
+    m.vert(c, n, color, NO_PATCH, NO_PATCH)
+}
+
+/// Corners in order around the edge.
+fn Mesh.quad(mut m: Mesh, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, n: math.Vec3, color: Ink) {
+    m.tri(a, b, c, n, color)
+    m.tri(a, c, d, n, color)
+}
+
+/// An upright picture facing +Z, with its middle at (x, y).
+fn Mesh.sign(mut m: Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, patch: Patch, back: Ink) {
+    let n = math.Vec3.Z
+    let (l, r, b, t) = (x - w * 0.5, x + w * 0.5, y - h * 0.5, y + h * 0.5)
+    m.vert(vec3(l, b, z), n, back, patch.u0, patch.v1)
+    m.vert(vec3(r, b, z), n, back, patch.u1, patch.v1)
+    m.vert(vec3(r, t, z), n, back, patch.u1, patch.v0)
+    m.vert(vec3(l, b, z), n, back, patch.u0, patch.v1)
+    m.vert(vec3(r, t, z), n, back, patch.u1, patch.v0)
+    m.vert(vec3(l, t, z), n, back, patch.u0, patch.v0)
+}
+
+priv fn pick(v: math.Vec3, axis: u64) -> f32 {
+    if axis == 0u64 { v.x } else if axis == 1u64 { v.y } else { v.z }
+}
+
+/// The vector with `a` on `axis`, and `b` and `c` on the two that follow it.
+priv fn turned(axis: u64, a: f32, b: f32, c: f32) -> math.Vec3 {
+    if axis == 0u64 { vec3(a, b, c) } else if axis == 1u64 { vec3(c, a, b) } else { vec3(b, c, a) }
+}
+
+/// A box from corner `lo` to corner `hi`, its edges cut by `bevel`. The cut edges catch the light, which is
+/// most of what makes a box look like a thing.
+fn Mesh.block(mut m: Mesh, lo: math.Vec3, hi: math.Vec3, bevel: f32, color: Ink) {
+    let mid = lo.add(hi).scale(0.5)
+    let half = hi.sub(lo).scale(0.5)
+    let in_half = half.sub(math.Vec3.splat(bevel))
+    let sides: [f32; 2] = [-1.0, 1.0]
+    for axis in 0u64..3u64 {
+        let (b_axis, c_axis) = ((axis + 1u64) % 3u64, (axis + 2u64) % 3u64)
+        let (a_out, a_in) = (pick(half, axis), pick(in_half, axis))
+        let (b_out, b_in) = (pick(half, b_axis), pick(in_half, b_axis))
+        let c_in = pick(in_half, c_axis)
+        for i in 0u64..2u64 {
+            let s = sides[i]
+            m.quad(
+                mid.add(turned(axis, s * a_out, -b_in, -c_in)), mid.add(turned(axis, s * a_out, b_in, -c_in)),
+                mid.add(turned(axis, s * a_out, b_in, c_in)), mid.add(turned(axis, s * a_out, -b_in, c_in)),
+                turned(axis, s, 0.0, 0.0), color,
+            )
+            if bevel == 0.0 { continue }
+            // The cut between this face and the next one round.
+            for k in 0u64..2u64 {
+                let t = sides[k]
+                m.quad(
+                    mid.add(turned(axis, s * a_out, t * b_in, -c_in)), mid.add(turned(axis, s * a_out, t * b_in, c_in)),
+                    mid.add(turned(axis, s * a_in, t * b_out, c_in)), mid.add(turned(axis, s * a_in, t * b_out, -c_in)),
+                    turned(axis, s, t, 0.0), color,
+                )
+            }
+        }
+    }
+    if bevel == 0.0 { return }
+    for i in 0u64..8u64 {
+        let (sx, sy, sz) = (sides[i % 2u64], sides[(i / 2u64) % 2u64], sides[i / 4u64])
+        m.tri(
+            mid.add(vec3(sx * half.x, sy * in_half.y, sz * in_half.z)),
+            mid.add(vec3(sx * in_half.x, sy * half.y, sz * in_half.z)),
+            mid.add(vec3(sx * in_half.x, sy * in_half.y, sz * half.z)),
+            vec3(sx, sy, sz), color,
+        )
+    }
+}
+
+/// A block by its middle on the floor plan, its bottom and its size.
+fn Mesh.crate(mut m: Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, bevel: f32, color: Ink) {
+    m.block(vec3(x - w * 0.5, y, z - d * 0.5), vec3(x + w * 0.5, y + h, z + d * 0.5), bevel, color)
+}
+
+/// The way a stretch of a lathe's profile faces: (away from the axis, up).
+priv fn slope(profile: [(f32, f32)], i: u64) -> math.Vec2 {
+    let (r0, y0) = profile[i]
+    let (r1, y1) = profile[i + 1u64]
+    math.Vec2.new(y1 - y0, r0 - r1).normalize_or_zero()
+}
+
+/// The same at a point between two stretches: the middle of both, unless there is an edge.
+priv fn bend(own: math.Vec2, next: math.Vec2) -> math.Vec2 { if own.dot(next) > 0.55 { own.add(next).normalize_or_zero() } else { own } }
+
+/// Turns a profile of (radius, height) points around the upright axis through (x, z). `sides` of 6 gives
+/// a hex bar; `round` blends the light around it and along it.
+fn Mesh.lathe(mut m: Mesh, x: f32, z: f32, profile: [(f32, f32)], sides: u32, round: bool, color: Ink) {
+    let step = std.f32.PI * 2.0 / sides.to_f32()
+    let last = profile.len() - 2u64
+    for i in 0u64..last + 1u64 {
+        let (r0, y0) = profile[i]
+        let (r1, y1) = profile[i + 1u64]
+        let own = slope(profile, i)
+        let low = if round && i > 0u64 { bend(own, slope(profile, i - 1u64)) } else { own }
+        let high = if round && i < last { bend(own, slope(profile, i + 1u64)) } else { own }
+        for k in 0u32..sides {
+            let from = k.to_f32() * step
+            let (sa, ca) = std.f32.sin_cos(from)
+            let (sb, cb) = std.f32.sin_cos(from + step)
+            let (sm, cm) = std.f32.sin_cos(from + step * 0.5)
+            let (na, nb) = if round { (math.Vec2.new(ca, sa), math.Vec2.new(cb, sb)) } else { (math.Vec2.new(cm, sm), math.Vec2.new(cm, sm)) }
+            let p0 = vec3(x + ca * r0, y0, z + sa * r0)
+            let p1 = vec3(x + cb * r0, y0, z + sb * r0)
+            let p2 = vec3(x + cb * r1, y1, z + sb * r1)
+            let p3 = vec3(x + ca * r1, y1, z + sa * r1)
+            if r0 > 0.0 {
+                m.vert(p0, vec3(na.x * low.x, low.y, na.y * low.x), color, NO_PATCH, NO_PATCH)
+                m.vert(p1, vec3(nb.x * low.x, low.y, nb.y * low.x), color, NO_PATCH, NO_PATCH)
+                m.vert(p2, vec3(nb.x * high.x, high.y, nb.y * high.x), color, NO_PATCH, NO_PATCH)
+            }
+            if r1 > 0.0 {
+                m.vert(p0, vec3(na.x * low.x, low.y, na.y * low.x), color, NO_PATCH, NO_PATCH)
+                m.vert(p2, vec3(nb.x * high.x, high.y, nb.y * high.x), color, NO_PATCH, NO_PATCH)
+                m.vert(p3, vec3(na.x * high.x, high.y, na.y * high.x), color, NO_PATCH, NO_PATCH)
+            }
+        }
+    }
+}
+
+/// A closed cylinder standing on `y`.
+fn Mesh.can(mut m: Mesh, x: f32, y: f32, z: f32, radius: f32, height: f32, sides: u32, color: Ink) {
+    m.lathe(x, z, [(0.0, y), (radius, y), (radius, y + height), (0.0, y + height)], sides, true, color)
+}
+
+fn Mesh.ball(mut m: Mesh, x: f32, y: f32, z: f32, radius: f32, color: Ink) { m.rough_ball(x, y, z, radius, 14u32, color) }
+
+/// A ball of `sides` around, for when there are many or they are far away.
+fn Mesh.rough_ball(mut m: Mesh, x: f32, y: f32, z: f32, radius: f32, sides: u32, color: Ink) {
+    let rings = sides / 2u32 + 1u32
+    let profile: Vec<(f32, f32)> = []
+    for i in 0u32..rings + 1u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.PI / rings.to_f32())
+        profile.push((if i == 0u32 || i == rings { 0.0 } else { s * radius }, y - c * radius))
+    }
+    m.lathe(x, z, profile, sides, true, color)
+}
+
+/// A shape known from its side: points (z, y) around the outline, each with its half width.
+fn Mesh.hull(mut m: Mesh, outline: [(f32, f32, f32)], color: Ink) {
+    let mid = math.Vec3.ZERO
+    for i in 0u64..outline.len() {
+        let (z, y, w) = outline[i]
+        mid = mid.add(vec3(w, y, z))
+    }
+    mid = mid.scale(1.0 / outline.len().to_f32())
+    for i in 0u64..outline.len() {
+        let (z0, y0, w0) = outline[i]
+        let (z1, y1, w1) = outline[(i + 1u64) % outline.len()]
+        let rim = vec3(0.0, z1 - z0, y0 - y1)
+        let out = if rim.dot(vec3(0.0, y0 - mid.y, z0 - mid.z)) < 0.0 { rim.neg() } else { rim }
+        m.quad(vec3(-w0, y0, z0), vec3(w0, y0, z0), vec3(w1, y1, z1), vec3(-w1, y1, z1), out, color)
+        for k in 0u32..2u32 {
+            let side = if k == 0u32 { -1.0 } else { 1.0 }
+            let (a, b, c) = (vec3(side * w0, y0, z0), vec3(side * w1, y1, z1), vec3(side * mid.x, mid.y, mid.z))
+            let n = b.sub(a).cross(c.sub(a))
+            m.tri(a, b, c, if n.x * side < 0.0 { n.neg() } else { n }, color)
+        }
+    }
+}
+
+/// A ring lying flat, `y` through its middle.
+fn Mesh.ring(mut m: Mesh, x: f32, y: f32, z: f32, radius: f32, thick: f32, color: Ink) {
+    let profile: Vec<(f32, f32)> = []
+    for i in 0u32..9u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.PI / 4.0)
+        profile.push((radius + c * thick, y + s * thick))
+    }
+    m.lathe(x, z, profile, 20u32, true, color)
+}
+
+/// A hex nut standing on `y`; `across` is its corner radius.
+fn Mesh.nut(mut m: Mesh, x: f32, y: f32, z: f32, across: f32, height: f32, color: Ink) {
+    let hole = across * 0.52
+    let cut = height * 0.14
+    let rim = across * 0.93
+    m.lathe(x, z, [
+        (hole, y), (rim, y), (across, y + cut), (across, y + height - cut), (rim, y + height), (hole, y + height),
+    ], 6u32, false, color)
+    m.lathe(x, z, [(hole, y + height), (hole, y)], 6u32, false, Ink { r: color.r * 0.4, g: color.g * 0.4, b: color.b * 0.4, mat: color.mat })
+}
+
+/// A straight round bar between two points.
+fn Mesh.rod(mut m: Mesh, a: math.Vec3, b: math.Vec3, radius: f32, color: Ink) {
+    let keep = m.at
+    let along = b.sub(a)
+    let turn = math.Quat.from_rotation_arc(math.Vec3.Y, along.normalize_or_zero())
+    m.at = keep.mul(math.Transform.from_rotation_translation(turn, a))
+    m.can(0.0, 0.0, 0.0, radius, along.length(), 10u32, color)
+    m.at = keep
+}

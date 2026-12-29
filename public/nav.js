@@ -270,9 +270,12 @@
         if (scrollY > 0) requestAnimationFrame(() => window.scrollTo(0, scrollY));
       }
     };
-    const throughKiosk = !kioskOf(next) !== !kioskOf(document);
+    // Someone walking around in the restaurant is not in front of the screen that the camera moves into.
+    const walking = !!document.querySelector('.kiosk[data-away]');
+    const throughKiosk = !kioskOf(next) !== !kioskOf(document) && !walking;
     if (throughKiosk && document.startViewTransition && !calm.matches) await moveCamera(next, swap);
     else swap();
+    mountRoom();
   };
 
   // The logo is not sure of its own name. Every click is another guess, a little warmer than the last, and left
@@ -311,7 +314,10 @@
     showGuess(guess + 1);
     if (location.pathname !== '/') navigate('/');
     else window.scrollTo(0, 0);
-    if (guess === RIGHT - 2) prefetch('/kiosk');
+    if (guess === RIGHT - 2) {
+      prefetch('/kiosk');
+      if (canShowRoom()) loadRoomRuntime().catch(() => {});
+    }
     if (guess === RIGHT) setTimeout(() => navigate('/kiosk'), 750);
     else coolTimer = setTimeout(coolOff, 2500);
   };
@@ -462,15 +468,49 @@
       l.onerror = reject;
       document.head.appendChild(l);
     });
+  const hasWebGL2 = () => !!document.createElement('canvas').getContext('webgl2');
   let viewerRuntime = null;
   const loadViewerRuntime = () => {
-    if (!document.createElement('canvas').getContext('webgl2')) return Promise.reject(new Error('No WebGL2'));
+    if (!hasWebGL2()) return Promise.reject(new Error('No WebGL2'));
     viewerRuntime ||= Promise.all([
       loadScript(versioned('/js/blood-gpu.min.js')),
       loadScript(versioned('/js/blood-dom.min.js')),
       preload(versioned('/cad3d.wasm')),
     ]);
     return viewerRuntime;
+  };
+
+  // The 3D restaurant around the kiosk. Without it the page keeps the one the styles draw, so this stays quiet
+  // about anything missing. The room itself gives up where it would be a slide show.
+  const canShowRoom = () => shouldPrefetch() && hasWebGL2();
+  let roomRuntime = null;
+  const loadRoomRuntime = () => {
+    roomRuntime ||= Promise.all([
+      loadScript(versioned('/js/blood-gpu.min.js')),
+      loadScript(versioned('/js/blood-audio.min.js')),
+      loadScript(versioned('/js/diner.js')),
+      loadScript(versioned('/js/blood-dom.min.js')),
+      preload(versioned('/diner.wasm')),
+    ]);
+    return roomRuntime;
+  };
+  const mountRoom = async () => {
+    const slot = document.getElementById('kiosk-room');
+    if (!slot || !canShowRoom()) return;
+    try {
+      await loadRoomRuntime();
+    } catch (_) {
+      roomRuntime = null;
+      return;
+    }
+    if (!slot.isConnected || slot.firstElementChild) return;
+    const host = document.createElement('div');
+    host.setAttribute('data-bw-island', 'diner');
+    host.setAttribute('data-bw-src', versioned('/diner.wasm'));
+    host.setAttribute('data-bw-mode', 'mount');
+    host.setAttribute('data-bw-on', 'load');
+    host.setAttribute('data-bw-state', versioned('/kiosk.svg'));
+    slot.append(host);
   };
 
   const modelUrl = (slot) => slot.getAttribute('data-cad3d-state').split('|')[0];
@@ -600,6 +640,11 @@
           sessionState = Object.assign(sessionState || { logged_in: false, user_name: '' }, { cart_count: cnt });
           applySessionToHeader(sessionState);
           cache.delete('/cart');
+          // What the tray in the 3D restaurant will hold
+          if (form.dataset.dish) {
+            const order = sessionStorage.getItem('kiosk-order');
+            sessionStorage.setItem('kiosk-order', order ? order + ',' + form.dataset.dish : form.dataset.dish);
+          }
           offerWashers();
           if (btn) {
             btn.textContent = 'Added ✓';
@@ -629,4 +674,5 @@
   setupViewportPrefetch();
   hydrateWarehouseStock();
   prefetchModel();
+  mountRoom();
 })();

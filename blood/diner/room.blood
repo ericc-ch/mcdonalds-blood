@@ -1,0 +1,772 @@
+/// The restaurant: 18 by 13 metres, the kiosks in the middle, the counter to the north (-Z), the door to
+/// the south-east. What blocks the way and what can be used is written down next to what is drawn.
+namespace diner
+
+const WEST: f32 = -9.0
+const EAST: f32 = 9.0
+const NORTH: f32 = -6.0
+const SOUTH: f32 = 7.0
+const CEILING: f32 = 3.2
+
+/// The kiosk screen. Its width follows the shape of the real one on the page.
+const SCREEN_H: f32 = 0.98
+const SCREEN_Y: f32 = 1.35
+
+priv const CREAM: u32 = 0xeee4d2u32
+priv const OAK: u32 = 0xb98149u32
+priv const DARK: u32 = 0x2a2b2eu32
+priv const FOREST: u32 = 0x2c5f46u32
+priv const SHELL_WHITE: u32 = 0xf4f3f0u32
+
+@derive(Copy, Eq, Show)
+enum Use {
+    Kiosk(u64)
+    Counter
+    Cones
+    Drinks
+    Bin
+    Seat(u64)
+    Slide
+    Closet
+    Exit
+    Mascot
+}
+
+/// Something to press E at.
+@derive(Copy)
+struct Spot {
+    what: Use
+    at: math.Vec3
+}
+
+@derive(Copy)
+struct Seat {
+    /// Where the eyes are.
+    eye: math.Vec3
+    yaw: f32
+    /// Middle of the tray.
+    tray: math.Vec3
+    /// Where you stand up to.
+    out: math.Vec3
+}
+
+/// A self-order kiosk: the middle of its screen, and the way it faces.
+@derive(Copy)
+struct Kiosk {
+    screen: math.Vec3
+    yaw: f32
+}
+
+struct Room {
+    mesh: Mesh
+    outside: Range
+    inside: Range
+    floor: Range
+    glass: Range
+    board: Range
+    /// The broken ice-cream machine's sign, and the one that replaces it.
+    broken: Range
+    fixed: Range
+    door: Range
+    tray: Range
+    receipt: Range
+    dishes: Vec<Range>
+    body: Body
+    solids: Vec<math.Aabb>
+    spots: Vec<Spot>
+    seats: Vec<Seat>
+    kiosks: Vec<Kiosk>
+}
+
+/// Collects the room while it is built.
+struct Site {
+    mesh: Mesh
+    solids: Vec<math.Aabb>
+    spots: Vec<Spot>
+    seats: Vec<Seat>
+    kiosks: Vec<Kiosk>
+    panes: Vec<math.Aabb>
+}
+
+/// The closet door, when shut.
+fn closet_door() -> math.Aabb { math.Aabb.new(vec3(-8.2, 0.0, -6.15), vec3(-7.2, 2.1, -5.95)) }
+
+/// The pit of nuts: walking there is slow.
+fn in_pit(x: f32, z: f32) -> bool { x > 4.3 && x < 8.7 && z > -5.7 && z < -2.75 }
+
+/// The puddle by the drinks: walking there is not walking.
+fn in_puddle(x: f32, z: f32) -> bool {
+    let (dx, dz) = ((x + 6.4) / 0.85, (z + 3.2) / 1.1)
+    dx * dx + dz * dz < 1.0
+}
+
+fn Room.build(screen_aspect: f32) -> Room {
+    let s = Site { mesh: Mesh.new(), solids: [], spots: [], seats: [], kiosks: [], panes: [] }
+    s.build_outside()
+    let outside = s.mesh.since(0u32)
+
+    let at = s.mesh.count
+    s.build_walls()
+    s.build_kitchen()
+    s.build_drinks()
+    s.build_kiosks(screen_aspect)
+    s.build_tables()
+    s.build_play()
+    s.build_extras()
+    let inside = s.mesh.since(at)
+
+    at = s.mesh.count
+    let tile = ink(0xb5aa9au32, FLOOR_TILE)
+    s.mesh.quad(vec3(WEST, 0.0, NORTH), vec3(EAST, 0.0, NORTH), vec3(EAST, 0.0, SOUTH), vec3(WEST, 0.0, SOUTH), math.Vec3.Y, tile)
+    s.mesh.quad(vec3(-8.4, 0.0, -7.7), vec3(-6.7, 0.0, -7.7), vec3(-6.7, 0.0, NORTH), vec3(-8.4, 0.0, NORTH), math.Vec3.Y, tile)
+    let floor = s.mesh.since(at)
+
+    at = s.mesh.count
+    for i in 0u64..s.panes.len() { s.mesh.block(s.panes[i].min, s.panes[i].max, 0.0, ink(0xcfe6eeu32, GLOSS)) }
+    let glass = s.mesh.since(at)
+
+    at = s.mesh.count
+    s.mesh.sign(2.55, 2.56, -2.93, 1.24, 0.62, Patch { u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0 }, ink(0x101214u32, GLOW))
+    let board = s.mesh.since(at)
+
+    at = s.mesh.count
+    s.mesh.place(-4.98, 1.62, -4.0, -std.f32.PI * 0.5)
+    s.mesh.sign(0.0, 0.0, 0.0, 0.42, 0.23, sign_patch(SIGN_BROKEN), ink(0xffffffu32, MATTE))
+    let broken = s.mesh.since(at)
+    at = s.mesh.count
+    s.mesh.sign(0.0, 0.0, 0.0, 0.42, 0.23, sign_patch(SIGN_FIXED), ink(0xffffffu32, MATTE))
+    let fixed = s.mesh.since(at)
+    s.mesh.reset()
+
+    // Hinged at the origin.
+    at = s.mesh.count
+    s.mesh.block(vec3(0.0, 0.0, -0.03), vec3(1.0, 2.1, 0.03), 0.01, ink(0x8a5a33u32, WOOD))
+    s.mesh.sign(0.5, 1.55, 0.035, 0.44, 0.22, sign_patch(SIGN_RESTROOM), ink(0x2b2b2du32, GLOSS))
+    s.mesh.ball(0.9, 1.0, 0.07, 0.035, ink(0xc9ccd0u32, METAL))
+    let door = s.mesh.since(at)
+
+    at = s.mesh.count
+    s.mesh.block(vec3(-0.21, 0.0, -0.15), vec3(0.21, 0.012, 0.15), 0.004, ink(0x5b3a26u32, GLOSS))
+    s.mesh.block(vec3(-0.18, 0.0122, -0.12), vec3(0.18, 0.013, 0.12), 0.0, ink(0xf6f2eau32, MATTE))
+    let tray = s.mesh.since(at)
+
+    at = s.mesh.count
+    s.mesh.block(vec3(-0.03, 0.0, -0.07), vec3(0.03, 0.0008, 0.07), 0.0, ink(0xffffffu32, MATTE))
+    for i in 0u32..6u32 {
+        let z = -0.055 + i.to_f32() * 0.018
+        s.mesh.block(vec3(-0.022, 0.0009, z), vec3(if i % 2u32 == 0u32 { 0.02 } else { 0.004 }, 0.0011, z + 0.005), 0.0, ink(0x555555u32, MATTE))
+    }
+    let receipt = s.mesh.since(at)
+
+    let dishes: Vec<Range> = []
+    for d in 0u64..DISHES.len() {
+        at = s.mesh.count
+        s.mesh.dish(d)
+        dishes.push(s.mesh.since(at))
+    }
+    let body = Body.build(mut s.mesh)
+
+    Room {
+        mesh: move s.mesh, outside, inside, floor, glass, board, broken, fixed, door, tray, receipt,
+        dishes: move dishes, body, solids: move s.solids, spots: move s.spots, seats: move s.seats, kiosks: move s.kiosks,
+    }
+}
+
+/// A crate nobody can walk through.
+priv fn Site.solid(mut s: Site, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, bevel: f32, color: Ink) {
+    s.mesh.crate(x, y, z, w, h, d, bevel, color)
+    s.block_way(x, y, z, w, h, d)
+}
+
+priv fn Site.block_way(mut s: Site, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32) {
+    s.solids.push(math.Aabb.new(vec3(x - w * 0.5, y, z - d * 0.5), vec3(x + w * 0.5, y + h, z + d * 0.5)))
+}
+
+/// A hole in a wall, along it and up.
+@derive(Copy)
+struct Opening {
+    from: f32
+    to: f32
+    bottom: f32
+    top: f32
+    /// Windows get glass and bars. The other kind is a doorway.
+    window: bool
+}
+
+/// A wall from `from` to `to`, running along X at depth `at`, or along Z when `along_z`.
+/// The openings are in order.
+priv fn Site.wall(mut s: Site, along_z: bool, at: f32, from: f32, to: f32, openings: [Opening], color: Ink) {
+    let pen = from
+    for i in 0u64..openings.len() {
+        let o = openings[i]
+        s.wall_piece(along_z, at, pen, o.from, 0.0, CEILING, color)
+        if o.bottom > 0.0 { s.wall_piece(along_z, at, o.from, o.to, 0.0, o.bottom, color) }
+        s.wall_piece(along_z, at, o.from, o.to, o.top, CEILING, color)
+        pen = o.to
+        if !o.window { continue }
+        let bars = std.f32.round((o.to - o.from) / 1.7).to_u32()
+        let frame = ink(DARK, GLOSS)
+        for k in 0u32..bars + 1u32 {
+            let t = o.from + (o.to - o.from) * k.to_f32() / bars.to_f32()
+            let (lo, hi) = across(along_z, at, t - 0.035, t + 0.035, 0.07)
+            s.mesh.block(vec3(lo.x, o.bottom, lo.y), vec3(hi.x, o.top, hi.y), 0.01, frame)
+        }
+        let (lo, hi) = across(along_z, at, o.from, o.to, 0.07)
+        s.mesh.block(vec3(lo.x, o.bottom, lo.y), vec3(hi.x, o.bottom + 0.06, hi.y), 0.01, frame)
+        s.mesh.block(vec3(lo.x, o.top - 0.06, lo.y), vec3(hi.x, o.top, hi.y), 0.01, frame)
+        let (glass_lo, glass_hi) = across(along_z, at, o.from, o.to, 0.01)
+        s.panes.push(math.Aabb.new(vec3(glass_lo.x, o.bottom, glass_lo.y), vec3(glass_hi.x, o.top, glass_hi.y)))
+    }
+    s.wall_piece(along_z, at, pen, to, 0.0, CEILING, color)
+    // Glass stops people too.
+    let (lo, hi) = across(along_z, at, from, to, 0.1)
+    if openings.len() == 0u64 || openings[0u64].window { s.solids.push(math.Aabb.new(vec3(lo.x, 0.0, lo.y), vec3(hi.x, CEILING, hi.y))) }
+}
+
+/// The floor plan corners of a stretch of wall `half` thick on each side.
+priv fn across(along_z: bool, at: f32, from: f32, to: f32, half: f32) -> (math.Vec2, math.Vec2) {
+    if along_z {
+        (math.Vec2.new(at - half, from), math.Vec2.new(at + half, to))
+    } else {
+        (math.Vec2.new(from, at - half), math.Vec2.new(to, at + half))
+    }
+}
+
+priv fn Site.wall_piece(mut s: Site, along_z: bool, at: f32, from: f32, to: f32, bottom: f32, top: f32, color: Ink) {
+    if to - from < 0.001 { return }
+    let (lo, hi) = across(along_z, at, from, to, 0.1)
+    s.mesh.block(vec3(lo.x, bottom, lo.y), vec3(hi.x, top, hi.y), 0.0, color)
+}
+
+priv fn window(from: f32, to: f32, bottom: f32, top: f32) -> Opening { Opening { from, to, bottom, top, window: true } }
+
+priv fn Site.build_walls(mut s: Site) {
+    let paint = ink(CREAM, MATTE)
+    s.wall(true, WEST - 0.1, NORTH, SOUTH, [window(-2.4, 5.6, 0.85, 2.65)], paint)
+    s.wall(true, EAST + 0.1, NORTH, SOUTH, [window(-5.2, -2.9, 0.9, 2.65), window(3.0, 6.6, 0.85, 2.65)], paint)
+    s.wall(false, SOUTH + 0.1, WEST, EAST, [window(-8.4, 4.8, 0.5, 2.65), window(5.7, 7.7, 0.0, 2.5)], paint)
+    s.wall(false, NORTH - 0.1, WEST, EAST, [Opening { from: -8.2, to: -7.2, bottom: 0.0, top: 2.1, window: false }], paint)
+    s.solids.push(math.Aabb.new(vec3(WEST, 0.0, NORTH - 0.2), vec3(-8.2, CEILING, NORTH)))
+    s.solids.push(math.Aabb.new(vec3(-7.2, 0.0, NORTH - 0.2), vec3(EAST, CEILING, NORTH)))
+
+    // The closet behind the restroom door
+    let gray = ink(0x9a958cu32, MATTE)
+    s.solid(-8.45, 0.0, -6.95, 0.1, 2.6, 1.7, 0.0, gray)
+    s.solid(-6.65, 0.0, -6.95, 0.1, 2.6, 1.7, 0.0, gray)
+    s.solid(-7.55, 0.0, -7.75, 1.9, 2.6, 0.1, 0.0, gray)
+    s.mesh.block(vec3(-8.5, 2.5, -7.8), vec3(-6.6, 2.6, -6.2), 0.0, gray)
+    for i in 0u32..4u32 {
+        let y = 0.35 + i.to_f32() * 0.52
+        s.mesh.crate(-7.55, y, -7.5, 1.7, 0.04, 0.4, 0.0, ink(OAK, WOOD))
+        for k in 0u32..7u32 {
+            let color = if (i + k) % 3u32 == 0u32 { 0x1f5f3fu32 } else if (i + k) % 3u32 == 1u32 { 0xd8c7a4u32 } else { 0xc98f3au32 }
+            s.mesh.crate(-8.23 + k.to_f32() * 0.226, y + 0.04, -7.48, 0.19, 0.16 + 0.05 * ((i * 3u32 + k) % 4u32).to_f32(), 0.26, 0.006, ink(color, MATTE))
+        }
+    }
+    s.block_way(-7.55, 0.0, -7.5, 1.7, 2.0, 0.4)
+    s.spots.push(Spot { what: .Closet, at: vec3(-7.7, 1.2, -6.0) })
+
+    // Skirting, and a band of wood along the west and south walls
+    let skirt = ink(0x4a423bu32, MATTE)
+    s.mesh.block(vec3(WEST, 0.0, NORTH), vec3(WEST + 0.02, 0.12, SOUTH), 0.0, skirt)
+    s.mesh.block(vec3(EAST - 0.02, 0.0, NORTH), vec3(EAST, 0.12, SOUTH), 0.0, skirt)
+    s.mesh.block(vec3(WEST, 0.0, SOUTH - 0.02), vec3(5.7, 0.12, SOUTH), 0.0, skirt)
+    s.mesh.block(vec3(WEST, 0.12, -2.4), vec3(WEST + 0.03, 0.85, 5.6), 0.0, ink(OAK, WOOD))
+    s.mesh.block(vec3(-8.4, 0.12, SOUTH - 0.03), vec3(4.8, 0.5, SOUTH), 0.0, ink(OAK, WOOD))
+    s.mesh.block(vec3(3.5, 0.0, NORTH), vec3(EAST, CEILING, NORTH + 0.02), 0.0, ink(FOREST, MATTE))
+
+    // The way out
+    s.mesh.crate(6.7, 1.05, SOUTH - 0.03, 1.8, 0.05, 0.05, 0.01, ink(0xc9ccd0u32, METAL))
+    s.mesh.place(6.7, 2.78, SOUTH - 0.03, std.f32.PI)
+    s.mesh.sign(0.0, 0.0, 0.0, 0.5, 0.23, sign_patch(SIGN_EXIT), ink(0x14854au32, GLOW))
+    s.mesh.reset()
+    s.mesh.crate(6.7, 0.0, 6.1, 1.9, 0.012, 1.2, 0.004, ink(0x3a3d40u32, MATTE))
+    s.spots.push(Spot { what: .Exit, at: vec3(6.7, 1.3, SOUTH) })
+
+    // Ceiling with its lamps. The shader assumes the same grid when it lights the room.
+    let top = ink(0xf3efe7u32, CEILING_PANEL)
+    s.mesh.quad(vec3(WEST, CEILING, NORTH), vec3(EAST, CEILING, NORTH), vec3(EAST, CEILING, SOUTH), vec3(WEST, CEILING, SOUTH), vec3(0.0, -1.0, 0.0), top)
+    for i in 0u32..6u32 {
+        for k in 0u32..4u32 {
+            let (x, z) = (-7.5 + i.to_f32() * 3.0, -4.5 + k.to_f32() * 3.0)
+            s.mesh.block(vec3(x - 0.66, CEILING - 0.03, z - 0.36), vec3(x + 0.66, CEILING, z + 0.36), 0.0, ink(0xd8d4ccu32, MATTE))
+            s.mesh.block(vec3(x - 0.6, CEILING - 0.036, z - 0.3), vec3(x + 0.6, CEILING - 0.03, z + 0.3), 0.0, ink(0xfff6e4u32, GLOW))
+        }
+    }
+    // Wooden beams over the tables
+    for i in 0u32..5u32 { s.mesh.crate(-6.0, 2.98, 1.0 + i.to_f32() * 1.35, 5.6, 0.16, 0.1, 0.01, ink(OAK, WOOD)) }
+}
+
+priv fn Site.build_kitchen(mut s: Site) {
+    let steel = ink(0xb9c0c5u32, METAL)
+    let white = ink(0xe9ebeau32, WALL_TILE)
+    // Side walls, tiled inside
+    s.solid(-4.65, 0.0, -4.45, 0.1, CEILING, 3.1, 0.0, white)
+    s.solid(3.45, 0.0, -4.45, 0.1, CEILING, 3.1, 0.0, white)
+    s.mesh.block(vec3(-4.6, 0.0, NORTH), vec3(3.4, CEILING, NORTH + 0.02), 0.0, white)
+    // The outsides of the same walls
+    s.mesh.block(vec3(-4.71, 0.0, -6.0), vec3(-4.7, CEILING, -2.9), 0.0, ink(CREAM, MATTE))
+    s.mesh.block(vec3(3.5, 0.0, -6.0), vec3(3.51, CEILING, -2.9), 0.0, ink(FOREST, MATTE))
+
+    // Counter
+    s.solid(-0.6, 0.0, -2.75, 8.0, 0.98, 0.6, 0.012, ink(TILE_RED_INK, GLOSS))
+    s.mesh.crate(-0.6, 0.98, -2.73, 8.1, 0.05, 0.72, 0.012, ink(0xf1ece2u32, GLOSS))
+    s.mesh.crate(-0.6, 0.0, -2.44, 8.0, 0.1, 0.03, 0.0, ink(DARK, MATTE))
+    s.mesh.sign(-0.6, 0.56, -2.445, 4.3, 0.595, sign_patch(SIGN_FASCIA), ink(TILE_RED_INK, GLOSS))
+    // Shut in at both ends
+    s.block_way(-4.65, 0.0, -2.75, 0.2, 1.0, 0.7)
+    s.spots.push(Spot { what: .Counter, at: vec3(0.6, 1.15, -2.6) })
+    // Tills
+    for i in 0u32..2u32 {
+        let x = -2.6 + i.to_f32() * 2.4
+        s.mesh.crate(x, 1.03, -2.85, 0.3, 0.05, 0.28, 0.01, ink(DARK, GLOSS))
+        s.mesh.crate(x, 1.08, -2.88, 0.04, 0.12, 0.04, 0.0, ink(DARK, GLOSS))
+        s.mesh.crate(x, 1.17, -2.88, 0.38, 0.27, 0.035, 0.01, ink(0x1b1d20u32, GLOSS))
+    }
+    // The menu, hung from the ceiling
+    for i in 0u32..4u32 {
+        let x = -3.72 + i.to_f32() * 1.56
+        s.mesh.crate(x, 2.1, -3.0, 1.5, 0.92, 0.06, 0.012, ink(DARK, GLOSS))
+        s.mesh.sign(x, 2.56, -2.965, 1.18, 0.88, sign_patch(SIGN_MENUS + i.to_u64()), ink(0x241a14u32, GLOW))
+        s.mesh.rod(vec3(x - 0.55, 3.0, -3.0), vec3(x - 0.55, CEILING, -3.0), 0.01, steel)
+        s.mesh.rod(vec3(x + 0.55, 3.0, -3.0), vec3(x + 0.55, CEILING, -3.0), 0.01, steel)
+    }
+    s.mesh.crate(2.55, 2.22, -2.965, 1.32, 0.68, 0.06, 0.012, ink(DARK, GLOSS))
+    s.mesh.rod(vec3(2.55, 2.88, -2.97), vec3(2.55, CEILING, -2.97), 0.012, steel)
+
+    // Heated shelf between the counter and the grill
+    s.solid(-0.6, 0.0, -4.35, 3.6, 0.9, 0.55, 0.01, steel)
+    for i in 0u32..3u32 { s.mesh.crate(-0.6, 0.9 + i.to_f32() * 0.36, -4.35, 3.6, 0.03, 0.55, 0.0, steel) }
+    for i in 0u32..5u32 { s.mesh.crate(-2.4 + i.to_f32() * 0.9, 0.9, -4.35, 0.03, 0.75, 0.55, 0.0, steel) }
+    for i in 0u32..2u32 {
+        s.mesh.crate(-0.6, 1.235 + i.to_f32() * 0.36, -4.2, 3.4, 0.02, 0.08, 0.0, ink(0xff9a3cu32, GLOW))
+        for k in 0u32..12u32 {
+            if (k * 7u32 + i * 3u32) % 5u32 == 0u32 { continue }
+            let color = if k % 3u32 == 0u32 { 0xda291cu32 } else if k % 3u32 == 1u32 { 0xffc72cu32 } else { 0xf4f1eau32 }
+            s.mesh.crate(-2.2 + k.to_f32() * 0.29, 0.93 + i.to_f32() * 0.36, -4.25, 0.15, 0.09, 0.15, 0.022, ink(color, GLOSS))
+        }
+    }
+
+    // Grill, with nuts on it
+    s.solid(-3.3, 0.0, -5.55, 2.2, 0.88, 0.8, 0.01, steel)
+    s.mesh.crate(-3.3, 0.88, -5.52, 2.0, 0.03, 0.66, 0.0, ink(0x33312fu32, METAL))
+    for i in 0u32..12u32 {
+        s.mesh.nut(-4.05 + (i % 6u32).to_f32() * 0.3, 0.91, -5.68 + (i / 6u32).to_f32() * 0.3, 0.09, 0.035, ink(0x8b7765u32, METAL))
+    }
+    // Fryers, with screws in the baskets
+    s.solid(1.9, 0.0, -5.55, 2.4, 0.92, 0.8, 0.01, steel)
+    for i in 0u32..3u32 {
+        let x = 1.1 + i.to_f32() * 0.8
+        s.mesh.crate(x, 0.921, -5.5, 0.6, 0.004, 0.5, 0.0, ink(0xc98a1cu32, GLOSS))
+        s.mesh.crate(x, 0.92, -5.5, 0.4, 0.1, 0.36, 0.0, ink(0x6d7479u32, METAL))
+        s.mesh.rod(vec3(x, 1.0, -5.33), vec3(x, 1.12, -5.0), 0.012, ink(DARK, GLOSS))
+        s.mesh.crate(x, 1.2, -5.92, 0.3, 0.12, 0.04, 0.01, ink(DARK, GLOSS))
+        s.mesh.crate(x + 0.08, 1.24, -5.895, 0.04, 0.04, 0.01, 0.0, ink(if i == 1u32 { 0xff4030u32 } else { 0x46e06au32 }, GLOW))
+        for k in 0u32..9u32 {
+            let kx = x - 0.16 + (k % 5u32).to_f32() * 0.08
+            s.mesh.rod(vec3(kx, 1.0, -5.6 + (k / 5u32).to_f32() * 0.16), vec3(kx + 0.02, 1.08, -5.56 + (k / 5u32).to_f32() * 0.16), 0.009, ink(0x2f3336u32, METAL))
+        }
+    }
+    // Hoods
+    for i in 0u32..2u32 {
+        let x = if i == 0u32 { -3.3 } else { 1.9 }
+        s.mesh.crate(x, 2.05, -5.5, 2.5, 0.35, 0.95, 0.03, steel)
+        s.mesh.crate(x, 2.4, -5.65, 0.7, 0.8, 0.5, 0.0, steel)
+    }
+    // Between them, what every kitchen has: a shelf of parts
+    s.solid(-0.6, 0.0, -5.7, 2.4, 1.9, 0.5, 0.01, ink(0xd5dadcu32, METAL))
+    for i in 0u32..18u32 {
+        let (x, y) = (-1.55 + (i % 6u32).to_f32() * 0.38, 0.3 + (i / 6u32).to_f32() * 0.5)
+        s.mesh.crate(x, y, -5.45, 0.32, 0.38, 0.05, 0.008, ink(if i % 4u32 == 0u32 { 0xffc72cu32 } else { 0xeef0f0u32 }, GLOSS))
+        s.mesh.crate(x, y + 0.27, -5.42, 0.12, 0.03, 0.03, 0.0, ink(DARK, GLOSS))
+    }
+}
+
+priv const TILE_RED_INK: u32 = 0xc3271bu32
+
+/// Drinks, and the ice-cream machine, on the outside of the kitchen's west wall.
+priv fn Site.build_drinks(mut s: Site) {
+    s.solid(-5.05, 0.0, -4.5, 0.7, 0.9, 2.8, 0.012, ink(OAK, WOOD))
+    s.mesh.crate(-5.06, 0.9, -4.5, 0.76, 0.05, 2.86, 0.012, ink(0x34363au32, GLOSS))
+    let steel = ink(0xc6ccd0u32, METAL)
+    // The fountain
+    s.mesh.crate(-4.95, 0.95, -5.1, 0.45, 0.75, 1.1, 0.02, ink(DARK, GLOSS))
+    s.mesh.crate(-5.12, 0.95, -5.1, 0.3, 0.03, 1.0, 0.005, steel)
+    let flavors: [u32; 4] = [0x39c5d8u32, 0x7ed04bu32, 0xe8872au32, 0x3b67d6u32]
+    for i in 0u32..4u32 {
+        let z = -5.48 + i.to_f32() * 0.25
+        s.mesh.block(vec3(-5.185, 1.42, z - 0.1), vec3(-5.17, 1.64, z + 0.1), 0.0, ink(flavors[i.to_u64()], GLOW))
+        s.mesh.crate(-5.2, 1.26, z, 0.07, 0.1, 0.05, 0.008, steel)
+    }
+    s.spots.push(Spot { what: .Drinks, at: vec3(-5.1, 1.3, -5.1) })
+    for i in 0u32..3u32 { s.mesh.lathe(-5.2, -3.55 + i.to_f32() * 0.13, [(0.035, 0.95), (0.047, 1.27), (0.0, 1.27)], 16u32, true, ink(0xda291cu32, GLOSS)) }
+    // The ice-cream machine
+    s.mesh.crate(-4.93, 0.95, -4.0, 0.44, 0.95, 0.52, 0.03, steel)
+    s.mesh.crate(-5.17, 1.18, -4.0, 0.1, 0.16, 0.12, 0.02, ink(DARK, GLOSS))
+    s.mesh.rod(vec3(-5.2, 1.32, -4.0), vec3(-5.29, 1.44, -4.0), 0.012, steel)
+    s.mesh.ball(-5.3, 1.45, -4.0, 0.025, ink(0xda291cu32, GLOSS))
+    s.mesh.lathe(-4.93, -4.0, [(0.18, 1.9), (0.2, 1.93), (0.2, 2.06), (0.0, 2.12)], 18u32, true, ink(0xf6f8f9u32, GLOSS))
+    s.spots.push(Spot { what: .Cones, at: vec3(-5.1, 1.45, -4.0) })
+
+    // The puddle and its warning
+    for i in 0u32..28u32 {
+        let a = i.to_f32() * std.f32.PI / 14.0
+        let b = a + std.f32.PI / 14.0
+        let (s0, c0) = std.f32.sin_cos(a)
+        let (s1, c1) = std.f32.sin_cos(b)
+        let (r0, r1) = (1.0 + 0.1 * std.f32.sin(a * 3.0), 1.0 + 0.1 * std.f32.sin(b * 3.0))
+        s.mesh.tri(vec3(-6.4, 0.004, -3.2), vec3(-6.4 + c0 * 0.85 * r0, 0.004, -3.2 + s0 * 1.1 * r0),
+            vec3(-6.4 + c1 * 0.85 * r1, 0.004, -3.2 + s1 * 1.1 * r1), math.Vec3.Y, ink(0x7fd4ddu32, GLOSS))
+    }
+    for i in 0u32..2u32 {
+        let lean = if i == 0u32 { 0.14 } else { -0.14 }
+        s.mesh.at = math.Transform.from_rotation_translation(
+            math.Quat.from_rotation_y(0.5 + if i == 0u32 { 0.0 } else { std.f32.PI }).mul(math.Quat.from_rotation_x(-std.f32.abs(lean))),
+            vec3(-5.7, 0.0, -1.95),
+        )
+        s.mesh.block(vec3(-0.15, 0.0, 0.08), vec3(0.15, 0.62, 0.1), 0.004, ink(0xffc72cu32, GLOSS))
+        s.mesh.sign(0.0, 0.36, 0.102, 0.28, 0.35, sign_patch(SIGN_WET), ink(0xffc72cu32, GLOSS))
+    }
+    s.mesh.reset()
+    s.block_way(-5.7, 0.0, -1.95, 0.34, 0.6, 0.34)
+}
+
+priv fn Site.build_kiosks(mut s: Site, aspect: f32) {
+    let w = SCREEN_H * aspect
+    let shell = ink(SHELL_WHITE, GLOSS)
+    for i in 0u64..4u64 {
+        let front = i < 2u64
+        let x = if i % 2u64 == 0u64 { -0.62 } else { 0.62 }
+        let z = if front { 0.95 } else { 0.65 }
+        let yaw = if front { 0.0 } else { std.f32.PI }
+        s.mesh.place(x, 0.0, z, yaw)
+        let low = SCREEN_Y - SCREEN_H * 0.5
+        // Foot, stand, case, screen
+        s.mesh.crate(0.0, 0.0, 0.0, w + 0.1, 0.04, 0.28, 0.008, ink(DARK, GLOSS))
+        s.mesh.crate(0.0, 0.04, 0.0, w - 0.04, low - 0.06, 0.2, 0.02, shell)
+        s.mesh.crate(0.0, low - 0.045, 0.0, w + 0.09, SCREEN_H + 0.09, 0.14, 0.022, shell)
+        s.mesh.crate(0.0, low - 0.022, 0.066, w + 0.044, SCREEN_H + 0.044, 0.012, 0.003, ink(0x17181au32, GLOSS))
+        s.mesh.sign(0.0, SCREEN_Y, 0.075, w, SCREEN_H, sign_patch(SIGN_SCREEN), ink(0xffffffu32, GLOW))
+        // Sign
+        s.mesh.crate(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.03, 0.03, w + 0.12, 0.15, 0.17, 0.02, ink(0xffc72cu32, GLOSS))
+        let sign_w = std.f32.min(w, 0.72)
+        s.mesh.sign(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.105, 0.1155, sign_w, sign_w * 0.18, sign_patch(SIGN_ORDER), ink(0xffc72cu32, GLOSS))
+        // Receipt slot and card reader
+        s.mesh.crate(-w * 0.2, low - 0.17, 0.1, w * 0.36, 0.05, 0.02, 0.004, ink(0xe4e2ddu32, GLOSS))
+        s.mesh.crate(-w * 0.2, low - 0.15, 0.108, w * 0.3, 0.012, 0.012, 0.0, ink(0x17181au32, MATTE))
+        s.mesh.crate(w * 0.27, low - 0.24, 0.12, 0.1, 0.17, 0.05, 0.012, ink(0x2a2d31u32, GLOSS))
+        s.mesh.crate(w * 0.27, low - 0.1, 0.146, 0.012, 0.012, 0.004, 0.0, ink(0x46e06au32, GLOW))
+        s.mesh.reset()
+        let n = if front { 1.0 } else { -1.0 }
+        s.kiosks.push(Kiosk { screen: vec3(x, SCREEN_Y, z + 0.075 * n), yaw })
+        s.spots.push(Spot { what: .Kiosk(i), at: vec3(x, SCREEN_Y, z + 0.1 * n) })
+    }
+    s.block_way(-0.62, 0.0, 0.8, w + 0.12, 2.0, 0.6)
+    s.block_way(0.62, 0.0, 0.8, w + 0.12, 2.0, 0.6)
+}
+
+priv fn Site.stool(mut s: Site, x: f32, z: f32, high: f32, color: u32) {
+    let steel = ink(0xb9c0c5u32, METAL)
+    s.mesh.lathe(x, z, [(0.0, 0.0), (0.19, 0.0), (0.18, 0.02), (0.03, 0.04), (0.025, high - 0.06)], 16u32, true, steel)
+    s.mesh.lathe(x, z, [(0.0, high - 0.07), (0.16, high - 0.06), (0.18, high - 0.02), (0.16, high), (0.0, high + 0.005)], 18u32, true, ink(color, GLOSS))
+}
+
+/// A place to sit, looking along `yaw` over a table `high` metres up.
+priv fn Site.seat(mut s: Site, x: f32, z: f32, yaw: f32, high: f32, out: math.Vec3) {
+    let (sin, cos) = std.f32.sin_cos(yaw)
+    let tray = vec3(x - sin * 0.52, high, z - cos * 0.52)
+    s.spots.push(Spot { what: .Seat(s.seats.len()), at: vec3(x - sin * 0.15, high, z - cos * 0.15) })
+    s.seats.push(Seat { eye: vec3(x, high + 0.5, z), yaw, tray, out })
+}
+
+priv fn Site.build_tables(mut s: Site) {
+    let steel = ink(0xb9c0c5u32, METAL)
+    let half_pi = std.f32.PI * 0.5
+    // Booths along the west windows
+    for i in 0u32..3u32 {
+        let z = -1.1 + i.to_f32() * 2.35
+        let fabric = ink(if i == 1u32 { 0xd98f2bu32 } else { FOREST }, MATTE)
+        s.solid(-8.2, 0.0, z, 1.4, 0.05, 0.12, 0.0, ink(DARK, METAL))
+        s.mesh.crate(-8.3, 0.05, z, 0.1, 0.66, 0.1, 0.0, ink(DARK, METAL))
+        s.mesh.crate(-8.2, 0.71, z, 1.45, 0.045, 0.72, 0.014, ink(0xe8dcc6u32, GLOSS))
+        s.block_way(-8.2, 0.0, z, 1.45, 0.75, 0.72)
+        for k in 0u32..2u32 {
+            let side = if k == 0u32 { -1.0 } else { 1.0 }
+            s.solid(-8.2, 0.0, z + side * 0.8, 1.5, 0.42, 0.52, 0.03, fabric)
+            s.solid(-8.2, 0.0, z + side * 1.1, 1.5, 1.08, 0.12, 0.04, ink(OAK, WOOD))
+            s.mesh.crate(-8.2, 0.5, z + side * 1.01, 1.4, 0.5, 0.09, 0.03, fabric)
+        }
+        // Customers sit on the far side of the first two.
+        if i != 0u32 { s.seat(-7.85, z + 0.72, 0.0, 0.76, vec3(-6.95, 0.0, z + 0.7)) }
+        if i != 1u32 { s.seat(-7.85, z - 0.72, std.f32.PI, 0.76, vec3(-6.95, 0.0, z - 0.7)) }
+    }
+    // Round tables
+    let rounds: [(f32, f32); 4] = [(-4.4, 1.2), (-4.0, 4.2), (-1.2, 4.7), (2.6, 3.6)]
+    for i in 0u64..4u64 {
+        let (x, z) = rounds[i]
+        s.mesh.lathe(x, z, [(0.0, 0.0), (0.3, 0.0), (0.28, 0.025), (0.045, 0.05), (0.04, 0.7)], 20u32, true, steel)
+        s.mesh.lathe(x, z, [(0.0, 0.7), (0.48, 0.7), (0.5, 0.715), (0.5, 0.735), (0.48, 0.75), (0.0, 0.75)], 28u32, true, ink(0xe8dcc6u32, GLOSS))
+        s.block_way(x, 0.0, z, 0.8, 0.75, 0.8)
+        for k in 0u32..2u32 {
+            let side = if k == 0u32 { -1.0 } else { 1.0 }
+            s.stool(x + side * 0.72, z, 0.47, if (i.to_u32() + k) % 2u32 == 0u32 { 0xffc72cu32 } else { 0xda291cu32 })
+            let taken = (i == 0u64 && k == 0u32) || (i == 3u64 && k == 1u32)
+            if !taken { s.seat(x + side * 0.68, z, side * half_pi, 0.76, vec3(x + side * 1.25, 0.0, z)) }
+        }
+        // Napkins
+        s.mesh.crate(x, 0.75, z + 0.24, 0.12, 0.13, 0.09, 0.012, steel)
+        s.mesh.crate(x, 0.8, z + 0.24, 0.08, 0.1, 0.06, 0.0, ink(0xffffffu32, MATTE))
+    }
+    // High chairs at the south window
+    s.mesh.crate(1.6, 1.0, 6.72, 6.0, 0.05, 0.5, 0.012, ink(OAK, WOOD))
+    s.block_way(1.6, 0.0, 6.72, 6.0, 1.05, 0.5)
+    for i in 0u32..3u32 { s.mesh.crate(-1.2 + i.to_f32() * 2.8, 0.0, 6.8, 0.06, 1.0, 0.3, 0.0, ink(DARK, METAL)) }
+    for i in 0u32..5u32 {
+        let x = -0.6 + i.to_f32() * 1.1
+        s.stool(x, 6.12, 0.72, 0x2c5f46u32)
+        s.seat(x, 6.16, std.f32.PI, 1.05, vec3(x, 0.0, 5.55))
+    }
+}
+
+/// The play corner: a pit of nuts with a slide into it.
+priv fn Site.build_play(mut s: Site) {
+    let (yellow, red, blue) = (ink(0xffc72cu32, GLOSS), ink(0xda291cu32, GLOSS), ink(0x1f78c8u32, GLOSS))
+    s.solid(4.2, 0.0, -5.1, 0.2, 0.45, 1.4, 0.03, blue)
+    s.solid(4.2, 0.0, -3.0, 0.2, 0.45, 0.6, 0.03, blue)
+    s.solid(8.8, 0.0, -4.25, 0.2, 0.45, 3.1, 0.03, blue)
+    s.solid(6.5, 0.0, -5.8, 4.8, 0.45, 0.2, 0.03, blue)
+    s.solid(6.5, 0.0, -2.7, 4.8, 0.45, 0.2, 0.03, blue)
+    s.mesh.block(vec3(4.3, 0.0, -5.7), vec3(8.7, 0.12, -2.8), 0.0, ink(0x50565bu32, METAL))
+    // Nuts, by a spread that never lines up
+    for i in 0u32..520u32 {
+        let k = i.to_f32()
+        let x = 4.42 + 4.16 * std.f32.fract(k * 0.754877)
+        let z = -5.58 + 2.66 * std.f32.fract(k * 0.569840)
+        let lift = std.f32.fract(k * 0.3137)
+        s.mesh.at = math.Transform.from_rotation_translation(
+            math.Quat.from_rotation_y(k * 1.3).mul(math.Quat.from_rotation_x((lift - 0.5) * 1.6)), vec3(x, 0.1 + lift * 0.16, z),
+        )
+        let color = match i % 9u32 {
+            0u32 => ink(0xffc72cu32, METAL),
+            1u32 => ink(0xda5a3cu32, METAL),
+            2u32 => ink(0x4c94d8u32, METAL),
+            3u32 => ink(0xd6a24au32, METAL),
+            _ => ink(0xb4bcc2u32, METAL),
+        }
+        s.mesh.nut(0.0, 0.0, 0.0, 0.115 + 0.03 * lift, 0.09, color)
+    }
+    s.mesh.reset()
+
+    // Tower with a ladder on its west side, and the slide down into the pit
+    s.block_way(8.0, 0.0, -1.7, 1.1, 1.7, 1.1)
+    for i in 0u32..4u32 {
+        let x = if i % 2u32 == 0u32 { 7.5 } else { 8.5 }
+        let z = if i < 2u32 { -2.2 } else { -1.2 }
+        s.mesh.can(x, 0.0, z, 0.055, 2.6, 12u32, if i % 3u32 == 0u32 { red } else { yellow })
+        s.mesh.ball(x, 2.62, z, 0.09, blue)
+    }
+    s.mesh.crate(8.0, 1.6, -1.7, 1.1, 0.08, 1.1, 0.02, red)
+    for i in 0u32..6u32 { s.mesh.rod(vec3(7.42, 0.25 + i.to_f32() * 0.25, -2.0), vec3(7.42, 0.25 + i.to_f32() * 0.25, -1.4), 0.022, yellow) }
+    s.mesh.rod(vec3(7.42, 0.0, -2.0), vec3(7.42, 2.2, -2.0), 0.025, red)
+    s.mesh.rod(vec3(7.42, 0.0, -1.4), vec3(7.42, 2.2, -1.4), 0.025, red)
+    for i in 0u32..2u32 { s.mesh.rod(vec3(7.5, 2.1 + i.to_f32() * 0.3, -1.2), vec3(8.5, 2.1 + i.to_f32() * 0.3, -1.2), 0.025, yellow) }
+    s.mesh.lathe(8.0, -1.7, [(0.85, 2.65), (0.0, 3.1)], 6u32, false, red)
+    let last = slide_at(0.0)
+    for i in 1u32..15u32 {
+        let next = slide_at(i.to_f32() / 14.0)
+        let up = vec3(0.0, next.z - last.z, last.y - next.y).neg().normalize_or_zero()
+        let (l, r) = (vec3(-0.3, 0.0, 0.0), vec3(0.3, 0.0, 0.0))
+        s.mesh.quad(last.add(l), last.add(r), next.add(r), next.add(l), up, blue)
+        for k in 0u32..2u32 {
+            let side = if k == 0u32 { l } else { r }
+            let rail = vec3(0.0, 0.16, 0.0)
+            s.mesh.quad(last.add(side), last.add(side).add(rail), next.add(side).add(rail), next.add(side), vec3(1.0, 0.0, 0.0), blue)
+            s.mesh.rod(last.add(side).add(rail), next.add(side).add(rail), 0.028, yellow)
+        }
+        last = next
+    }
+    s.spots.push(Spot { what: .Slide, at: vec3(7.45, 1.3, -1.7) })
+    s.mesh.sign(6.3, 2.4, NORTH + 0.03, 3.2, 0.686, sign_patch(SIGN_PLAY), ink(FOREST, MATTE))
+}
+
+/// A point on the slide, from the top (0) to the pit (1).
+fn slide_at(t: f32) -> math.Vec3 {
+    let ease = t * t * (3.0 - 2.0 * t)
+    vec3(8.0, 1.68 - 1.3 * ease, -2.2 - 2.0 * t)
+}
+
+priv fn Site.build_extras(mut s: Site) {
+    // Bin
+    let brown = ink(0x6b4a30u32, WOOD)
+    s.solid(8.55, 0.0, 2.35, 0.7, 1.15, 1.1, 0.02, brown)
+    s.mesh.crate(8.55, 1.15, 2.35, 0.76, 0.05, 1.16, 0.012, ink(0x34363au32, GLOSS))
+    s.mesh.place(8.195, 0.86, 2.35, -std.f32.PI * 0.5)
+    s.mesh.block(vec3(-0.3, -0.13, -0.01), vec3(0.3, 0.13, 0.01), 0.006, ink(0x1d1f22u32, GLOSS))
+    s.mesh.sign(0.0, 0.0, 0.0115, 0.56, 0.157, sign_patch(SIGN_THANKS), ink(0x1d1f22u32, GLOSS))
+    s.mesh.reset()
+    for i in 0u32..4u32 { s.mesh.crate(8.55, 1.2 + i.to_f32() * 0.018, 2.35, 0.32, 0.014, 0.44, 0.003, ink(0x5b3a26u32, GLOSS)) }
+    s.spots.push(Spot { what: .Bin, at: vec3(8.25, 0.95, 2.35) })
+
+    // Torky, the mascot: a bolt on a bench, arm out for photos
+    s.solid(8.6, 0.0, 0.6, 0.55, 0.42, 1.9, 0.03, ink(0xda291cu32, GLOSS))
+    s.solid(8.88, 0.42, 0.6, 0.12, 0.5, 1.9, 0.03, ink(0xda291cu32, GLOSS))
+    s.mesh.place(8.6, 0.42, 1.05, std.f32.PI * 0.5)
+    let (steel, dark) = (ink(0xc2c9ceu32, METAL), ink(DARK, GLOSS))
+    s.mesh.can(0.0, 0.0, 0.0, 0.17, 0.62, 20u32, steel)
+    for i in 0u32..9u32 { s.mesh.ring(0.0, 0.05 + i.to_f32() * 0.06, 0.0, 0.165, 0.022, steel) }
+    s.mesh.lathe(0.0, 0.0, [(0.0, 0.62), (0.3, 0.62), (0.33, 0.66), (0.33, 0.96), (0.3, 1.0), (0.0, 1.0)], 6u32, false, steel)
+    for i in 0u32..2u32 {
+        let side = if i == 0u32 { -1.0 } else { 1.0 }
+        s.mesh.ball(side * 0.1, 0.86, -0.27, 0.055, ink(0xffffffu32, GLOSS))
+        s.mesh.ball(side * 0.1, 0.855, -0.315, 0.026, dark)
+        // Legs in red boots
+        s.mesh.rod(vec3(side * 0.09, 0.05, -0.1), vec3(side * 0.12, 0.05, -0.42), 0.055, steel)
+        s.mesh.rod(vec3(side * 0.12, 0.05, -0.42), vec3(side * 0.12, -0.32, -0.42), 0.05, steel)
+        s.mesh.crate(side * 0.12, -0.42, -0.48, 0.15, 0.12, 0.28, 0.03, ink(0xda291cu32, GLOSS))
+    }
+    for i in 0u32..7u32 {
+        let a = -0.75 + i.to_f32() * 0.25
+        let (sn, cs) = std.f32.sin_cos(a)
+        s.mesh.ball(sn * 0.13, 0.8 - cs * 0.07, -0.285 - cs * 0.01, 0.014, dark)
+    }
+    s.mesh.rod(vec3(0.16, 0.5, 0.0), vec3(0.42, 0.46, 0.05), 0.045, steel)
+    s.mesh.rod(vec3(0.42, 0.46, 0.05), vec3(0.72, 0.5, 0.04), 0.045, steel)
+    s.mesh.ball(0.76, 0.5, 0.04, 0.075, ink(0xffc72cu32, GLOSS))
+    s.mesh.rod(vec3(-0.16, 0.5, 0.0), vec3(-0.3, 0.25, -0.12), 0.045, steel)
+    s.mesh.ball(-0.31, 0.2, -0.14, 0.075, ink(0xffc72cu32, GLOSS))
+    s.mesh.lathe(0.0, 0.0, [(0.0, 1.0), (0.2, 1.0), (0.18, 1.12), (0.0, 1.16)], 18u32, true, ink(0xda291cu32, GLOSS))
+    s.mesh.reset()
+    s.spots.push(Spot { what: .Mascot, at: vec3(8.5, 1.1, 1.05) })
+
+    // Posters, the logo and lamps over the round tables
+    let paper = ink(0xffffffu32, GLOSS)
+    for i in 0u32..3u32 {
+        let z = -1.0 + i.to_f32() * 1.25
+        s.mesh.place(EAST - 0.03, 1.75, if i == 2u32 { 2.35 } else { z + 0.6 }, -std.f32.PI * 0.5)
+        s.mesh.block(vec3(-0.4, -0.55, -0.02), vec3(0.4, 0.55, 0.01), 0.008, ink(DARK, GLOSS))
+        s.mesh.sign(0.0, 0.0, 0.0115, 0.74, 1.04, sign_patch(SIGN_POSTERS + i.to_u64()), paper)
+    }
+    s.mesh.place(-8.98, 1.9, -4.2, std.f32.PI * 0.5)
+    s.mesh.sign(0.0, 0.0, 0.0, 1.5, 1.5, sign_patch(SIGN_LOGO), ink(CREAM, MATTE))
+    s.mesh.reset()
+    let hung: [(f32, f32); 4] = [(-4.4, 1.2), (-4.0, 4.2), (-1.2, 4.7), (2.6, 3.6)]
+    for i in 0u64..4u64 {
+        let (x, z) = hung[i]
+        s.mesh.rod(vec3(x, 2.25, z), vec3(x, CEILING, z), 0.008, dark)
+        s.mesh.lathe(x, z, [(0.2, 2.02), (0.14, 2.16), (0.04, 2.25), (0.0, 2.26)], 6u32, false, ink(0xffc72cu32, GLOSS))
+        s.mesh.ball(x, 2.08, z, 0.055, ink(0xfff1d0u32, GLOW))
+    }
+    // Plants
+    let pots: [(f32, f32); 3] = [(-8.5, 6.4), (5.2, 6.5), (3.95, -1.95)]
+    for i in 0u64..3u64 {
+        let (x, z) = pots[i]
+        s.mesh.lathe(x, z, [(0.0, 0.0), (0.16, 0.0), (0.21, 0.42), (0.18, 0.42), (0.17, 0.38), (0.0, 0.38)], 6u32, false, ink(0x3d4144u32, METAL))
+        s.block_way(x, 0.0, z, 0.4, 0.9, 0.4)
+        for k in 0u32..11u32 {
+            let a = k.to_f32() * 2.4
+            let (sn, cs) = std.f32.sin_cos(a)
+            let r = 0.12 + 0.014 * k.to_f32()
+            let tip = vec3(x + cs * r * 1.7, 0.85 + 0.35 * std.f32.fract(k.to_f32() * 0.618), z + sn * r * 1.7)
+            let foot = vec3(x, 0.36, z)
+            let side = vec3(-sn * 0.055, 0.0, cs * 0.055)
+            let mid = foot.lerp(tip, 0.55).add(vec3(0.0, 0.08, 0.0))
+            let green = ink(if k % 2u32 == 0u32 { 0x3f7d43u32 } else { 0x5a9a4eu32 }, MATTE)
+            s.mesh.tri(foot, mid.add(side), mid.sub(side), vec3(cs, 1.0, sn), green)
+            s.mesh.tri(tip, mid.add(side), mid.sub(side), vec3(cs, 0.6, sn), green)
+        }
+    }
+}
+
+/// Bodywork, glass and lights. It points north.
+priv fn Site.car(mut s: Site, paint: Ink) {
+    s.mesh.hull([
+        (-2.02, 0.3, 0.78), (-2.12, 0.5, 0.8), (-2.02, 0.7, 0.78), (-1.1, 0.84, 0.84), (-0.2, 0.9, 0.86), (1.5, 0.92, 0.85),
+        (2.06, 0.86, 0.79), (2.14, 0.55, 0.8), (2.04, 0.3, 0.78),
+    ], paint)
+    s.mesh.hull([(-0.95, 0.85, 0.77), (-0.25, 1.33, 0.62), (0.95, 1.36, 0.61), (1.7, 0.91, 0.75)], ink(0x1d2328u32, GLOSS))
+    s.mesh.hull([(-0.3, 1.325, 0.64), (-0.1, 1.39, 0.6), (0.8, 1.42, 0.59), (1.02, 1.34, 0.63)], paint)
+    for i in 0u32..2u32 {
+        let x = if i == 0u32 { -0.58 } else { 0.58 }
+        s.mesh.crate(x, 0.56, -2.06, 0.34, 0.12, 0.08, 0.02, ink(0xf4f6f8u32, GLOSS))
+        s.mesh.crate(x, 0.6, 2.08, 0.32, 0.13, 0.08, 0.02, ink(0xb01818u32, GLOSS))
+        s.mesh.crate(x * 1.62, 0.92, -0.62, 0.16, 0.11, 0.09, 0.02, paint)
+        // Shut lines of the doors
+        for k in 0u32..3u32 { s.mesh.crate(x * 1.475, 0.42, -0.62 + k.to_f32() * 0.95, 0.03, 0.46, 0.012, 0.0, ink(0x1c1d1fu32, MATTE)) }
+    }
+    s.mesh.crate(0.0, 0.36, -2.08, 0.9, 0.14, 0.06, 0.01, ink(0x1c1d1fu32, MATTE))
+    s.mesh.crate(0.0, 0.42, 2.12, 0.5, 0.12, 0.03, 0.004, ink(0xe8e6dcu32, MATTE))
+}
+
+/// What the windows look out on.
+priv fn Site.build_outside(mut s: Site) {
+    // Flat ground, except under the restaurant, where the floor's reflections go
+    let (w, e, n, t) = (WEST - 0.2, EAST + 0.2, NORTH - 2.0, SOUTH + 0.2)
+    let far: f32 = 90.0
+    let tar = ink(0x55585bu32, MATTE)
+    let strips: [(f32, f32, f32, f32); 4] = [(-far, w, -far, far), (e, far, -far, far), (w, e, -far, n), (w, e, t, far)]
+    for i in 0u64..4u64 {
+        let (x0, x1, z0, z1) = strips[i]
+        s.mesh.quad(vec3(x0, -0.03, z0), vec3(x1, -0.03, z0), vec3(x1, -0.03, z1), vec3(x0, -0.03, z1), math.Vec3.Y, tar)
+    }
+    s.mesh.ball(0.0, 0.0, 0.0, 160.0, ink(0xffffffu32, SKY))
+    let kerb = ink(0xc9c4b8u32, MATTE)
+    s.mesh.block(vec3(w - 1.6, -0.03, n), vec3(w, 0.0, t + 1.8), 0.0, kerb)
+    s.mesh.block(vec3(e, -0.03, n), vec3(e + 1.6, 0.0, t + 1.8), 0.0, kerb)
+    s.mesh.block(vec3(w, -0.03, t), vec3(e, 0.0, t + 1.8), 0.0, kerb)
+    // Parking
+    let line = ink(0xf2f0e6u32, MATTE)
+    for i in 0u32..8u32 { s.mesh.block(vec3(-10.05 + i.to_f32() * 2.9, -0.03, 11.0), vec3(-9.95 + i.to_f32() * 2.9, -0.02, 16.0), 0.0, line) }
+    let cars: [(f32, f32, f32, u32); 6] = [
+        (-8.6, 13.4, 0.0, 0xb8322au32), (-2.8, 13.3, 3.14, 0x2f5f8au32), (3.0, 13.6, 0.0, 0xe5e2dau32), (8.9, 13.4, 3.14, 0x3a3f44u32),
+        (-14.5, 2.0, 1.57, 0xe0a92cu32), (-22.0, 21.0, 1.57, 0x59846fu32),
+    ]
+    for i in 0u64..6u64 {
+        let (x, z, yaw, color) = cars[i]
+        s.mesh.place(x, -0.03, z, yaw)
+        s.car(ink(color, GLOSS))
+        for k in 0u32..4u32 {
+            let wx = if k % 2u32 == 0u32 { -0.86 } else { 0.86 }
+            let wz = if k < 2u32 { -1.35 } else { 1.35 }
+            s.mesh.rod(vec3(wx - 0.09, 0.33, wz), vec3(wx + 0.09, 0.33, wz), 0.33, ink(0x1c1d1fu32, MATTE))
+            s.mesh.rod(vec3(wx - 0.1, 0.33, wz), vec3(wx + 0.1, 0.33, wz), 0.17, ink(0xbfc5c9u32, METAL))
+        }
+    }
+    s.mesh.reset()
+    // The sign on its pole
+    s.mesh.can(-13.0, 0.0, 9.5, 0.22, 6.0, 16u32, ink(0xb9c0c5u32, METAL))
+    s.mesh.place(-13.0, 7.1, 9.5, -0.95 + std.f32.PI)
+    s.mesh.block(vec3(-2.4, -1.12, -0.25), vec3(2.4, 1.12, 0.25), 0.05, ink(0xda291cu32, GLOSS))
+    s.mesh.sign(0.0, 0.0, 0.26, 4.6, 2.15, sign_patch(SIGN_ROAD), ink(0xda291cu32, GLOSS))
+    s.mesh.reset()
+    // Road, trees and the town
+    s.mesh.block(vec3(-far, -0.03, 20.0), vec3(far, -0.02, 27.0), 0.0, ink(0x3d4043u32, MATTE))
+    for i in 0u32..24u32 { s.mesh.block(vec3(-70.0 + i.to_f32() * 6.0, -0.02, 23.4), vec3(-67.0 + i.to_f32() * 6.0, -0.01, 23.6), 0.0, line) }
+    for i in 0u32..34u32 {
+        let k = i.to_f32()
+        let (x, z): (f32, f32) = if i < 18u32 { (-52.0 + k * 6.0, 29.5 + 2.0 * std.f32.sin(k * 5.0)) } else { (-26.0 - 3.0 * std.f32.sin(k * 3.0), -34.0 + (k - 18.0) * 4.0) }
+        let size = 1.0 + 0.35 * std.f32.sin(k * 7.3)
+        s.mesh.can(x, 0.0, z, 0.16 * size, 1.6 * size, 8u32, ink(0x6a4c34u32, MATTE))
+        let leaf = ink(if i % 2u32 == 0u32 { 0x5c8f45u32 } else { 0x4b7d3eu32 }, LEAF)
+        for b in 0u32..5u32 {
+            let (sn, cs) = std.f32.sin_cos(b.to_f32() * 1.7 + k)
+            let r = if b == 0u32 { 1.25 } else { 0.85 }
+            let off = if b == 0u32 { 0.0 } else { 0.75 }
+            s.mesh.rough_ball(x + cs * off * size, (2.5 + 0.35 * std.f32.sin(b.to_f32() * 2.6)) * size, z + sn * off * size, r * size, 9u32, leaf)
+        }
+    }
+    for i in 0u32..22u32 {
+        let k = i.to_f32()
+        let (x, z): (f32, f32) = if i < 13u32 { (-66.0 + k * 11.0, 46.0) } else { (-52.0, -40.0 + (k - 13.0) * 10.0) }
+        let tall = 6.0 + 7.0 * std.f32.fract(k * 0.618)
+        let color = if i % 3u32 == 0u32 { 0xb98d74u32 } else if i % 3u32 == 1u32 { 0xa9adb0u32 } else { 0xd0c4acu32 }
+        s.mesh.crate(x, 0.0, z, 9.0, tall, 9.0, 0.0, ink(color, MATTE))
+        for r in 0u32..(tall / 2.2).to_u32() {
+            let y = 1.2 + r.to_f32() * 2.2
+            if i < 13u32 {
+                s.mesh.crate(x, y, z - 4.52, 7.8, 0.9, 0.06, 0.0, ink(0x3b4a56u32, GLOSS))
+            } else {
+                s.mesh.crate(x + 4.52, y, z, 0.06, 0.9, 7.8, 0.0, ink(0x3b4a56u32, GLOSS))
+            }
+        }
+    }
+}

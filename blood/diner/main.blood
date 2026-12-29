@@ -1,0 +1,742 @@
+/// The restaurant around the kiosk, as an island on `/kiosk`. The page's own kiosk screen stays real HTML:
+/// the camera is placed so that a modelled kiosk fits around it, and stepping back shrinks it into the room.
+///
+/// Mouse, touch and audio-unlocking need browser calls that blood-web has no commands for. They are in
+/// `public/js/diner.js`, a hook on the canvas, which also gives the canvas its depth buffer.
+///
+/// Initial state (`data-bw-state`): address of `kiosk.svg`.
+namespace diner
+
+const CANVAS: str = "#diner-view"
+const SCREEN: str = ".kiosk__screen"
+const PAGE: str = ".kiosk"
+
+const REQ_SIZE: u32 = 1u32
+const REQ_ART: u32 = 2u32
+const REQ_FRAME: u32 = 3u32
+const REQ_SCREEN: u32 = 4u32
+const REQ_CALM: u32 = 5u32
+const REQ_KEY_DOWN: u32 = 6u32
+const REQ_KEY_UP: u32 = 7u32
+const REQ_SCROLL: u32 = 8u32
+
+const PROGRAM: u32 = 1u32
+const VERTICES: u32 = 1u32
+const TEX_SIGNS: u32 = 1u32
+const TEX_LIGHT: u32 = 2u32
+const TEX_BOARD: u32 = 3u32
+
+const LIGHT_ROWS_PER_FRAME: u64 = 26u64
+/// The first frames of the trial compile and upload, and are not counted.
+const TRIAL_WARMUP: u32 = 2u32
+const TRIAL_FRAMES: u32 = 6u32
+/// What the counted ones may take together. Drawing on the processor takes several times this.
+const TRIAL_LIMIT_MS: f64 = 400.0
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Use
+    Mute
+    ToKiosk
+    Leave
+}
+
+/// The slow parts of loading, one per frame, so the kiosk stays usable meanwhile.
+@derive(Copy, Eq)
+enum Load {
+    Waiting
+    Signs(u64)
+    Light(u64)
+    /// Draws a few frames out of sight, to see how long they take.
+    Trial(u32)
+    Running
+    /// Something is missing, or this machine is too slow. The page keeps its drawn room.
+    Off
+}
+
+/// The camera's trip between a kiosk and the room.
+@derive(Copy)
+struct Trip {
+    from: View
+    to: View
+    kiosk: u64
+    entering: bool
+    t: f32
+}
+
+struct State {
+    art_url: str
+    art: str
+    load: Load
+    atlas: Vec<u8>
+    light: Vec<u8>
+    room: Option<Room>
+    /// What the GPU does not have yet.
+    fresh: bool
+    game: Game
+    trip: Option<Trip>
+    size: web.ResizeEvent
+    /// The page's kiosk screen, in CSS pixels.
+    screen: web.Rect
+    keys: Vec<str>
+    stick: math.Vec2
+    locked: bool
+    touch: bool
+    muted: bool
+    sounds_loaded: bool
+    /// What the number board shows.
+    board: Option<u32>
+    target: Option<Use>
+    sharpness: f64
+    slow_frames: u32
+    trial_ms: f64
+    /// The HUD that is on screen, to know when it changes.
+    shown: str
+}
+
+priv fn State.new(init: str) -> State {
+    State {
+        art_url: init.clone(), art: "", load: .Waiting, atlas: [], light: [], room: .None, fresh: true,
+        game: Game.new(false), trip: .None,
+        size: web.ResizeEvent { width: 0.0, height: 0.0, dpr: 1.0 },
+        screen: web.Rect { left: 0.0, top: 0.0, width: 0.0, height: 0.0, dpr: 1.0 },
+        keys: [], stick: math.Vec2.ZERO, locked: false, touch: false, muted: false, sounds_loaded: false,
+        board: .None, target: .None, sharpness: 2.0, slow_frames: 0u32, trial_ms: 0.0, shown: "",
+    }
+}
+
+priv fn init(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let _ = s
+    cmds.match_media(REQ_CALM, "(prefers-reduced-motion: reduce)")
+    cmds.observe_resize(REQ_SIZE, CANVAS)
+    cmds.fetch_get(REQ_ART, s.art_url)
+    cmds.subscribe(REQ_KEY_DOWN, "keydown")
+    cmds.subscribe(REQ_KEY_UP, "keyup")
+    cmds.subscribe(0u32, "blur")
+    cmds.subscribe(REQ_SCROLL, "scroll")
+}
+
+// --- Camera -------------------------------------------------------------------------------------------------
+
+priv fn fov(s: State) -> f32 { if s.size.width < s.size.height { 1.3 } else { 1.05 } }
+
+/// Where to stand so that kiosk `i` surrounds the page's screen exactly.
+priv fn kiosk_view(s: State, room: Room, i: u64) -> View {
+    let k = room.kiosks[i]
+    let per_pixel = SCREEN_H / s.screen.height.to_f32()
+    let away = SCREEN_H * s.size.height.to_f32() / (2.0 * s.screen.height.to_f32() * std.f32.tan(fov(s) * 0.5))
+    let right = (s.screen.left + s.screen.width * 0.5 - s.size.width * 0.5).to_f32() * per_pixel
+    let down = (s.screen.top + s.screen.height * 0.5 - s.size.height * 0.5).to_f32() * per_pixel
+    let (sin, cos) = std.f32.sin_cos(k.yaw)
+    // The kiosk faces the player, who looks along `yaw`.
+    let eye = k.screen.add(vec3(sin * away - cos * right, down, cos * away + sin * right))
+    View { eye, yaw: k.yaw, pitch: 0.0 }
+}
+
+priv fn smooth(t: f32) -> f32 {
+    let k = std.f32.max(0.0, std.f32.min(1.0, t))
+    k * k * (3.0 - 2.0 * k)
+}
+
+priv fn Trip.view(trip: Trip) -> View {
+    let k = smooth(trip.t)
+    // Face the screen before getting there: only then does the page's screen fit over it.
+    let turn = smooth(trip.t / 0.7)
+    View {
+        eye: trip.from.eye.lerp(trip.to.eye, k),
+        yaw: trip.from.yaw + angle_to(trip.from.yaw, trip.to.yaw) * turn,
+        pitch: trip.from.pitch + (trip.to.pitch - trip.from.pitch) * turn,
+    }
+}
+
+priv fn begin_trip(mut s: State, kiosk: u64, entering: bool, mut cmds: web.Cmds<Msg>) {
+    if s.trip is .Some(_) { return }
+    let .Some(room) = s.room else { return }
+    let at = kiosk_view(s, room, kiosk)
+    let (sin, cos) = std.f32.sin_cos(at.yaw)
+    let k = room.kiosks[kiosk].screen
+    let back = clear_of(room, true, k.x + sin * 1.95, k.z + cos * 1.95)
+    let trip = if entering {
+        Trip { from: s.game.view, to: at, kiosk, entering, t: 0.0 }
+    } else {
+        Trip { from: at, to: View { eye: vec3(back.x, EYE_HEIGHT, back.y), yaw: at.yaw, pitch: 0.0 }, kiosk, entering, t: 0.0 }
+    }
+    if s.game.calm { trip.t = 1.0 }
+    s.trip = .Some(trip)
+    s.game.mode = .Glide
+    s.game.velocity = math.Vec2.ZERO
+    s.keys.clear()
+    s.stick = math.Vec2.ZERO
+    if entering {
+        cmds.port("diner-view", "unlock")
+    } else {
+        cmds.set_attr_sel(PAGE, "data-away", "")
+        cmds.set_attr_sel(".kiosk__case", "inert", "")
+        cmds.focus_sel_no_scroll(CANVAS)
+    }
+}
+
+/// Moves the trip on, and the page's screen with it.
+priv fn step_trip(mut s: State, dt: f32, mut cmds: web.Cmds<Msg>) {
+    let .Some(trip) = s.trip else { return }
+    trip.t = std.f32.min(1.0, trip.t + dt / 1.5)
+    s.trip = .Some(trip)
+    s.game.view = trip.view()
+    let done = trip.t >= 1.0
+    let shown = if trip.entering { smooth((trip.t - 0.72) / 0.28) } else { 1.0 - smooth((trip.t - 0.45) / 0.4) }
+    if done && trip.entering {
+        cmds.set_style_sel(SCREEN, "transform", "")
+        cmds.set_style_sel(SCREEN, "opacity", "")
+    } else {
+        let .Some(room) = s.room else { return }
+        let k = room.kiosks[trip.kiosk]
+        let (sin, cos) = std.f32.sin_cos(k.yaw)
+        let to = s.game.view.eye.sub(k.screen)
+        // The eye in the kiosk's own frame: how far off, and how far to its right and up.
+        let away = to.x * sin + to.z * cos
+        let (right, up) = (to.x * cos - to.z * sin, to.y)
+        let per_metre = s.size.height.to_f32() / (2.0 * std.f32.max(away, 0.05) * std.f32.tan(fov(s) * 0.5))
+        let scale = per_metre * SCREEN_H / s.screen.height.to_f32()
+        let x = s.size.width.to_f32() * 0.5 - right * per_metre - (s.screen.left + s.screen.width * 0.5).to_f32()
+        let y = s.size.height.to_f32() * 0.5 + up * per_metre - (s.screen.top + s.screen.height * 0.5).to_f32()
+        cmds.set_style_sel(SCREEN, "transform", "translate(${x}px, ${y}px) scale(${scale})")
+        cmds.set_style_sel(SCREEN, "opacity", "${shown}")
+    }
+    if !done { return }
+    s.trip = .None
+    if trip.entering {
+        s.game.mode = .Kiosk(trip.kiosk)
+        cmds.remove_attr_sel(PAGE, "data-away")
+        cmds.remove_attr_sel(".kiosk__case", "inert")
+        cmds.focus_sel_no_scroll(".kiosk__case button")
+    } else {
+        s.game.mode = .Walk
+    }
+}
+
+// --- Loading ------------------------------------------------------------------------------------------------
+
+priv fn queue_frame(s: State, mut cmds: web.Cmds<Msg>) {
+    if s.load != Load.Off { cmds.raf(REQ_FRAME) }
+}
+
+/// The room has to match the shape of the page's screen, so this waits for that.
+priv fn rebuild(mut s: State) {
+    s.room = .Some(Room.build((s.screen.width / s.screen.height).to_f32()))
+    s.fresh = true
+}
+
+/// One step of loading. Returns false if it cannot go on.
+priv fn load_step(mut s: State, frame_ms: f64) -> bool {
+    match s.load {
+        .Waiting => {
+            if s.art == "" || s.screen.height < 1.0 { return true }
+            rebuild(mut s)
+            s.atlas = std.Vec.filled(ATLAS_W * ATLAS_H * 4u64, 0u8)
+            s.load = .Signs(0u64)
+        }
+        .Signs(i) => {
+            paint_sign(mut s.atlas, i, s.art) catch { _ => return false }
+            s.load = if i + 1u64 < SIGN_RECTS.len() { .Signs(i + 1u64) } else { .Light(0u64) }
+        }
+        .Light(row) => {
+            let .Some(room) = s.room else { return false }
+            let to = std.num.min(row + LIGHT_ROWS_PER_FRAME, LIGHT_H)
+            light_rows(room.solids, row, to, mut s.light)
+            s.load = if to < LIGHT_H { .Light(to) } else { .Trial(0u32) }
+        }
+        .Trial(n) => {
+            // This is the time the frame before took.
+            if n > TRIAL_WARMUP { s.trial_ms += frame_ms }
+            if s.trial_ms > TRIAL_LIMIT_MS { return false }
+            if s.game.mode is .Kiosk(k) { if s.room is .Some(room) { s.game.view = kiosk_view(s, room, k) } }
+            s.load = if n < TRIAL_FRAMES { .Trial(n + 1u32) } else { .Running }
+        }
+        _ => (),
+    }
+    true
+}
+
+// --- Events -------------------------------------------------------------------------------------------------
+
+priv fn playing(s: State) -> bool { !(s.game.mode is .Kiosk(_)) && !(s.game.mode is .Glide) }
+
+priv fn act(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let effects: Vec<Effect> = []
+    if s.game.mode is .Sit(_) {
+        if s.game.step == Step.Eating {
+            s.game.bite(mut effects)
+        } else if s.room is .Some(room) {
+            s.game.stand_up(room)
+        }
+    } else if s.target is .Some(what) {
+        if s.room is .Some(room) { s.game.use_it(room, what, mut effects) }
+    }
+    run_effects(mut s, effects, mut cmds)
+}
+
+priv fn run_effects(mut s: State, effects: Vec<Effect>, mut cmds: web.Cmds<Msg>) {
+    let audio = web.AudioBuf.new()
+    for i in 0u64..effects.len() {
+        match effects[i] {
+            .Play(sound) => if s.sounds_loaded { audio.play(sound_id(sound), sound_id(sound), loudness(sound), 1.0, 0.0, false, 0.0) },
+            .OpenKiosk(k) => begin_trip(mut s, k, true, mut cmds),
+            .Leave => cmds.port("diner-view", "leave"),
+        }
+    }
+    if !audio.is_empty() { cmds.audio_owned(audio.to_vec()) }
+}
+
+/// Browsers only allow sound after a click or a key, and this is called from one.
+priv fn start_sound(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if s.sounds_loaded { return }
+    s.sounds_loaded = true
+    let audio = web.AudioBuf.new()
+    audio.unlock()
+    for i in 0u64..SOUNDS.len() { audio.load_pcm_f32(sound_id(SOUNDS[i]), SAMPLE_RATE, 1u16, samples_of(SOUNDS[i])) }
+    cmds.audio_owned(audio.to_vec())
+}
+
+priv fn set_muted(mut s: State, muted: bool, mut cmds: web.Cmds<Msg>) {
+    s.muted = muted
+    let audio = web.AudioBuf.new()
+    audio.set_muted(muted)
+    cmds.audio_owned(audio.to_vec())
+}
+
+priv fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -> bool {
+    let _ = ev
+    match msg {
+        .Use => act(mut s, mut cmds),
+        .Mute => set_muted(mut s, !s.muted, mut cmds),
+        .ToKiosk => if playing(s) { begin_trip(mut s, 0u64, true, mut cmds) },
+        .Leave => cmds.port("diner-view", "leave"),
+    }
+    true
+}
+
+/// 1 while one of these keys is down.
+priv fn held(s: State, a: str, b: str) -> f32 { if s.keys.contains(a) || s.keys.contains(b) { 1.0 } else { 0.0 } }
+
+priv fn input_of(s: State) -> Input {
+    Input {
+        side: held(s, "KeyD", "ArrowRight") - held(s, "KeyA", "ArrowLeft") + s.stick.x,
+        ahead: held(s, "KeyW", "ArrowUp") - held(s, "KeyS", "ArrowDown") + s.stick.y,
+        run: held(s, "ShiftLeft", "ShiftRight") > 0.0,
+    }
+}
+
+priv fn on_key(mut s: State, down: bool, key: web.KeyEvent, mut cmds: web.Cmds<Msg>) {
+    if !playing(s) || key.in_editable { return }
+    if !down {
+        s.keys.retain({ k => k != key.code })
+        return
+    }
+    // Ctrl, Alt and Meta belong to the browser.
+    if (key.mods & (web.MOD_CTRL | web.MOD_ALT | web.MOD_META)) != 0u32 { return }
+    match key.code {
+        "KeyW" | "KeyA" | "KeyS" | "KeyD" | "ShiftLeft" | "ShiftRight" => (),
+        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" => cmds.prevent_default(),
+        "KeyE" => {
+            if !key.repeat { act(mut s, mut cmds) }
+            return
+        }
+        "KeyM" => {
+            if !key.repeat { set_muted(mut s, !s.muted, mut cmds) }
+            return
+        }
+        _ => return,
+    }
+    if !s.keys.contains(key.code) { s.keys.push(key.code.clone()) }
+}
+
+/// Two numbers with a comma between.
+priv fn pair(data: str) -> (f32, f32) {
+    let parts = std.text.split_once(data, ",") catch { std.NotFound => return (0.0, 0.0) }
+    ((std.num.parse_f64(parts.before) ?? 0.0).to_f32(), (std.num.parse_f64(parts.after) ?? 0.0).to_f32())
+}
+
+/// Messages from `public/js/diner.js`.
+priv fn on_hook(mut s: State, event: str, data: str, mut cmds: web.Cmds<Msg>) {
+    match event {
+        "look" => {
+            let (x, y) = pair(data)
+            if playing(s) { s.game.turn(x * 0.0022, y * 0.0022) }
+        }
+        "stick" => {
+            let (x, y) = pair(data)
+            s.stick = math.Vec2.new(x, y)
+        }
+        "locked" => s.locked = data == "1",
+        "touch" => s.touch = true,
+        "tap" => {
+            if s.game.mode is .Kiosk(k) {
+                start_sound(mut s, mut cmds)
+                begin_trip(mut s, k, false, mut cmds)
+            } else {
+                act(mut s, mut cmds)
+            }
+        }
+        "eat" => {
+            if s.game.mode is .Kiosk(k) {
+                start_sound(mut s, mut cmds)
+                s.game.place_order(data.split(","))
+                begin_trip(mut s, k, false, mut cmds)
+            }
+        }
+        _ => (),
+    }
+}
+
+/// Returns whether the HUD needs a redraw.
+priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
+    match ev {
+        .Media(_, calm) => s.game.calm = calm,
+        .Resize(_, size) => {
+            s.size = size
+            if s.trip is .None { cmds.measure(REQ_SCREEN, SCREEN) }
+        }
+        .WindowScroll(_) => if s.game.mode is .Kiosk(_) { cmds.measure(REQ_SCREEN, SCREEN) },
+        .Measure(_, rect) => {
+            // Measured halfway through a trip, it would be the moved one.
+            if s.trip is .Some(_) { return false }
+            let first = s.screen.height < 1.0
+            let shape = std.f64.abs(rect.width / rect.height - s.screen.width / s.screen.height) > 0.01
+            s.screen = rect
+            if first {
+                queue_frame(s, mut cmds)
+            } else if shape && s.room is .Some(_) {
+                rebuild(mut s)
+            }
+        }
+        .FetchOk(_, reply) => {
+            s.art = pictures_of(reply.body)
+            if s.art == "" { s.load = .Off }
+        }
+        .FetchErr(_, _) => s.load = .Off,
+        .WindowKey(req, key) => on_key(mut s, req == REQ_KEY_DOWN, key, mut cmds),
+        .WindowBlur => s.keys.clear(),
+        .Port(p) => on_hook(mut s, p.event, p.data, mut cmds),
+        .GpuContextLost(_, lost) => if !lost { s.fresh = true },
+        .Frame(_, frame) => {
+            if s.load != Load.Running {
+                if !load_step(mut s, frame.dt_ms) { s.load = .Off }
+                if s.load == Load.Running { cmds.set_attr_sel(PAGE, "data-room", "") }
+            } else {
+                advance(mut s, std.f64.min(frame.dt_ms, 100.0) / 1000.0, frame.dt_ms, mut cmds)
+            }
+            if s.load == Load.Running || s.load is .Trial(_) { cmds.gpu_owned(CANVAS, render(mut s)) }
+            queue_frame(s, mut cmds)
+        }
+        _ => (),
+    }
+    let next = hud_key(s)
+    let changed = next != s.shown
+    s.shown = next
+    changed
+}
+
+priv fn advance(mut s: State, dt: f64, frame_ms: f64, mut cmds: web.Cmds<Msg>) {
+    step_trip(mut s, dt.to_f32(), mut cmds)
+    let effects: Vec<Effect> = []
+    let input = input_of(s)
+    if s.room is .Some(room) {
+        if s.game.mode is .Kiosk(k) { s.game.view = kiosk_view(s, room, k) }
+        s.game.tick(room, input, dt.to_f32(), mut effects)
+        s.target = s.game.target(room)
+    }
+    run_effects(mut s, effects, mut cmds)
+    // Fewer pixels when the graphics cannot keep up.
+    s.slow_frames = if frame_ms > 28.0 { s.slow_frames + 1u32 } else { 0u32 }
+    if s.slow_frames > 40u32 && s.sharpness > 0.8 {
+        s.sharpness = s.sharpness * 0.75
+        s.slow_frames = 0u32
+    }
+}
+
+// --- Drawing ------------------------------------------------------------------------------------------------
+
+priv fn columns(m: math.Mat4) -> [f32; 16] {
+    let (a, b, c, d) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis)
+    [a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w, d.x, d.y, d.z, d.w]
+}
+
+priv fn draw_part(mut g: web.GpuBuf, d: Draw) {
+    g.uniform_mat4("u_model", columns(d.at.to_mat4()))
+    g.uniform_3f("u_tint", d.tint.x, d.tint.y, d.tint.z)
+    draw_range(mut g, d.part)
+}
+
+priv fn draw_still(mut g: web.GpuBuf, r: Range) {
+    g.uniform_mat4("u_model", columns(math.Mat4.IDENTITY))
+    g.uniform_3f("u_tint", 1.0, 1.0, 1.0)
+    draw_range(mut g, r)
+}
+
+priv fn draw_range(mut g: web.GpuBuf, r: Range) { g.draw_arrays(web.GPU_TRIANGLES, r.first, r.count) }
+
+/// Everything that is not nailed down.
+priv fn moving_parts(game: Game, room: Room) -> Vec<Draw> {
+    let out: Vec<Draw> = []
+    for i in 0u64..game.people.len() { room.body.pose(game.people[i].pose, game.people[i].looks, mut out) }
+    let white = math.Vec3.ONE
+    // Swings into the closet
+    out.push(Draw {
+        part: room.door,
+        at: math.Transform.from_rotation_translation(math.Quat.from_rotation_y(smooth(game.door) * 1.7), vec3(-8.2, 0.0, -6.05)),
+        tint: white,
+    })
+    // Other people's dinner
+    let served: [(f32, f32, u64, u64); 4] = [(-7.85, -0.9, 0u64, 3u64), (-7.85, 1.05, 2u64, 8u64), (-4.6, 1.2, 1u64, 7u64), (2.8, 3.6, 9u64, 4u64)]
+    for i in 0u64..4u64 {
+        let (x, z, a, b) = served[i]
+        push_tray(room, math.Transform.from_translation(vec3(x, 0.76, z)), [a, b], false, mut out)
+    }
+    match game.mode {
+        .Sit(i) => if game.step == Step.Eating || game.step == Step.Tidy {
+            let seat = room.seats[i]
+            let at = math.Transform.from_rotation_translation(math.Quat.from_rotation_y(seat.yaw), seat.tray)
+            push_tray(room, at, game.order, true, mut out)
+        },
+        .Kiosk(_) | .Glide => (),
+        _ => if game.carrying() {
+            let v = game.view
+            // Held level, but it follows the eyes down a little, so that it can be looked at.
+            let turn = math.Quat.from_rotation_y(v.yaw)
+            let sway = if game.calm { 0.0 } else { std.f32.sin(game.stride) * 0.008 }
+            let hold = math.Transform.from_rotation_translation(turn, v.eye)
+                .mul(math.Transform.from_translation(vec3(sway, -0.36 + std.f32.min(0.0, v.pitch) * 0.08, -0.52)))
+            push_tray(room, hold, game.order, true, mut out)
+            for k in 0u32..2u32 {
+                let side = if k == 0u32 { -1.0 } else { 1.0 }
+                let arm = hold.mul(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(1.25), vec3(side * 0.235, -0.09, 0.3)))
+                out.push(Draw { part: room.body.forearm, at: arm, tint: vec3(0.85, 0.66, 0.5) })
+            }
+        },
+    }
+    // On the counter while it waits to be picked up
+    if game.step == Step.Ready { push_tray(room, math.Transform.from_translation(vec3(0.6, 1.03, -2.62)), game.order, true, mut out) }
+    out
+}
+
+priv fn push_tray(room: Room, at: math.Transform, dishes: [u64], receipt: bool, mut out: Vec<Draw>) {
+    out.push(Draw { part: room.tray, at, tint: math.Vec3.ONE })
+    for i in 0u64..dishes.len() {
+        let x = -0.135 + 0.09 * (i % 4u64).to_f32()
+        let z = if dishes.len() <= 4u64 { 0.0 } else if i < 4u64 { -0.07 } else { 0.07 }
+        out.push(Draw { part: room.dishes[dishes[i]], at: at.mul(math.Transform.from_translation(vec3(x, 0.013, z))), tint: math.Vec3.ONE })
+    }
+    if receipt { out.push(Draw { part: room.receipt, at: at.mul(math.Transform.from_translation(vec3(0.165, 0.014, 0.05))), tint: math.Vec3.ONE }) }
+}
+
+priv fn render(mut s: State) -> Vec<u8> {
+    let g = web.GpuBuf.new()
+    let .Some(room) = s.room else { return g.to_vec() }
+    let game = s.game
+    g.resize(s.size.width.to_f32(), s.size.height.to_f32(), std.f64.min(s.size.dpr, s.sharpness).to_f32())
+    let serving: Option<u32> = if game.step == Step.Browse || game.step == Step.Cooking { .None } else { .Some(game.number) }
+    if s.fresh {
+        g.create_program(PROGRAM, VERT_GLSL, FRAG_GLSL)
+        g.create_buffer(VERTICES, room.mesh.data.view_of(), false)
+        g.create_texture_rgba(TEX_SIGNS, ATLAS_W.to_u32(), ATLAS_H.to_u32(), s.atlas, true, false)
+        g.create_texture_rgba(TEX_LIGHT, LIGHT_W.to_u32(), LIGHT_H.to_u32(), s.light, true, false)
+    }
+    if s.fresh || serving != s.board {
+        let picture = paint_board(serving) catch { _ => [] }
+        g.create_texture_rgba(TEX_BOARD, BOARD_W.to_u32(), BOARD_H.to_u32(), picture, true, false)
+        s.board = serving
+        s.fresh = false
+    }
+
+    let view = game.view
+    let aspect = (s.size.width / std.f64.max(s.size.height, 1.0)).to_f32()
+    let view_proj = math.Mat4.perspective_rh_no(fov(s), aspect, 0.05, 180.0)
+        .mul(math.Mat4.look_to_rh(view.eye, look(view.yaw, view.pitch), math.Vec3.Y))
+    g.clear_color(0.7, 0.8, 0.9, 1.0)
+    g.use_program(PROGRAM)
+    g.uniform_mat4("u_view_proj", columns(view_proj))
+    g.uniform_3f("u_eye", view.eye.x, view.eye.y, view.eye.z)
+    g.bind_texture(0u32, TEX_SIGNS, "u_signs")
+    g.bind_texture(1u32, TEX_LIGHT, "u_light")
+    g.bind_attrib(VERTICES, 0u32, 3u32, VERTEX_BYTES, 0u32)
+    g.bind_attrib(VERTICES, 1u32, 3u32, VERTEX_BYTES, 12u32)
+    g.bind_attrib(VERTICES, 2u32, 3u32, VERTEX_BYTES, 24u32)
+    g.bind_attrib(VERTICES, 3u32, 3u32, VERTEX_BYTES, 36u32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    g.uniform_1f("u_glass", 0.0)
+
+    for i in 0u64..game.people.len() {
+        let p = game.people[i].pose
+        g.uniform_3f("u_feet[${i}]", p.at.x, p.at.z, if p.sitting { 0.16 } else { 0.07 })
+    }
+    let parts = moving_parts(game, room)
+    let machine = if game.cones_fixed { room.fixed } else { room.broken }
+    // The room upside down, then the floor, half see-through, over it.
+    g.uniform_1f("u_flip", -1.0)
+    draw_inside(mut g, room, machine, parts)
+    g.uniform_1f("u_flip", 1.0)
+    g.set_blend(web.GPU_BLEND_ALPHA)
+    draw_still(mut g, room.floor)
+    g.set_blend(web.GPU_BLEND_NONE)
+    draw_inside(mut g, room, machine, parts)
+    draw_still(mut g, room.outside)
+    g.set_blend(web.GPU_BLEND_ALPHA)
+    g.uniform_1f("u_glass", 1.0)
+    draw_still(mut g, room.glass)
+    g.to_vec()
+}
+
+priv fn draw_inside(mut g: web.GpuBuf, room: Room, machine: Range, parts: Vec<Draw>) {
+    draw_still(mut g, room.inside)
+    draw_range(mut g, machine)
+    g.bind_texture(0u32, TEX_BOARD, "u_signs")
+    draw_range(mut g, room.board)
+    g.bind_texture(0u32, TEX_SIGNS, "u_signs")
+    for i in 0u64..parts.len() { draw_part(mut g, parts[i]) }
+}
+
+// --- On-screen text -----------------------------------------------------------------------------------------
+
+/// What E does right now.
+priv fn prompt(s: State) -> Option<str> {
+    if s.game.mode is .Sit(_) { return .Some(if s.game.step == Step.Eating { "Take a bite" } else { "Stand up" }) }
+    let .Some(what) = s.target else { return .None }
+    s.game.label(what)
+}
+
+/// Everything `draw` depends on.
+priv fn hud_key(s: State) -> str {
+    if !playing(s) { return "" }
+    let toast = if s.game.toast_left > 0.0 { s.game.toast.clone() } else { "" }
+    let what = prompt(s) ?? ""
+    "${s.game.goal()}|${what}|${toast}|${s.locked}|${s.touch}|${s.muted}"
+}
+
+priv fn hud_button(cls: str, label: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class(cls)
+        v.on_click(msg)
+        v.text(label)
+    }
+}
+
+priv fn draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("diner")
+        v.canvas { v =>
+            v.id("diner-view")
+            v.class("diner__view")
+            v.attr("role", "application")
+            v.attr("tabindex", "-1")
+            v.aria_label("The restaurant around the kiosk, in 3D")
+            v.hook("diner")
+        }
+        if playing(s) {
+            v.div { v =>
+                v.class("diner__hud")
+                v.p { v =>
+                    v.class("diner__goal")
+                    v.attr("role", "status")
+                    v.text(s.game.goal())
+                }
+                v.div { v =>
+                    v.class("diner__buttons")
+                    hud_button("diner__button", if s.muted { "Sound on" } else { "Sound off" }, .Mute, mut v)
+                    hud_button("diner__button", "Back to the kiosk", .ToKiosk, mut v)
+                    hud_button("diner__button", "Back to work", .Leave, mut v)
+                }
+                v.span { v => v.class("diner__dot"); v.aria_hidden() }
+                if s.game.toast_left > 0.0 {
+                    v.p { v =>
+                        v.class("diner__toast")
+                        v.attr("role", "status")
+                        v.text(s.game.toast)
+                    }
+                }
+                if prompt(s) is .Some(label) {
+                    v.button { v =>
+                        v.type_attr("button")
+                        v.class("diner__use")
+                        v.on_click(.Use)
+                        if !s.touch { v.el("kbd") { v => v.text("E") } }
+                        v.span { v => v.text(label) }
+                    }
+                }
+                v.p { v =>
+                    v.class("diner__keys")
+                    v.text(if s.touch {
+                        "Left thumb walks, right thumb looks"
+                    } else if s.locked {
+                        "WASD to walk · Shift to hurry · Esc for the mouse"
+                    } else {
+                        "WASD to walk · Click to look around"
+                    })
+                }
+            }
+        }
+    }
+}
+
+// --- Exports ------------------------------------------------------------------------------------------------
+
+@export("bw_open")
+pub fn bw_open(init_bytes: [u8]) -> u64 {
+    std.hot.box_new(web.IslandHost.new<State, Msg>(State.new(std.text.from_utf8_lossy(init_bytes))))
+}
+
+@export("bw_close")
+pub fn bw_close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<web.IslandHost<State, Msg>>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("bw_mount")
+pub fn bw_mount(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.mount_with(init, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_event")
+pub fn bw_event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.dispatch(slot, std.text.from_utf8_lossy(payload), on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_notify")
+pub fn bw_notify(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    h.cmds.clear()
+    let ev = web.HostEvent.decode(kind, req_id, std.text.from_utf8_lossy(payload))
+    let dirty = on_host(mut h.state, ev, mut h.cmds)
+    let n = h.settle(dirty, on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_flush")
+pub fn bw_flush(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.flush(mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+/// Never called with this flag: it only keeps the exports above reachable for the linker.
+@export("bw_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x4257_4f50u32 {
+        let empty: [u8; 1] = ['0']
+        let scratch: [u8; 64] = [0u8; 64]
+        let h = bw_open(empty)
+        let _ = bw_mount(h, mut scratch)
+        let _ = bw_event(h, 0u32, empty, mut scratch)
+        let _ = bw_notify(h, 0u32, 0u32, empty, mut scratch)
+        let _ = bw_flush(h, mut scratch)
+        let _ = bw_close(h)
+    }
+    0x4257_4f50u32
+}

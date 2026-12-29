@@ -41,6 +41,7 @@ jobs:
       - run: blood check
       - run: blood test --engine native blood/solid/mesh_tests.blood
       - run: blood test --engine native blood/solid/camera_tests.blood
+      - run: blood test --engine native blood/diner/game_tests.blood
 
       - run: bun install --frozen-lockfile
       - run: bun run typecheck

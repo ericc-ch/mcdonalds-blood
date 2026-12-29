@@ -17,7 +17,7 @@ header() { h="$1"; shift; curl -s -D- -o /dev/null "$@" | tr -d '\r' | sed -n "s
 
 for path in / /kiosk /kiosk.css /kiosk.svg /c/fasteners /c/fasteners/socket-head-screws '/s?q=m6+bolt' /p/91251A101 /cart /orders \
   /quick-order /login /register /img/sku/91251A101.svg /cad/91251A101.stl /cad/91251A101.dxf \
-  /cad3d.wasm /js/blood-dom.min.js /js/blood-gpu.min.js /sitemap.xml /robots.txt; do
+  /cad3d.wasm /diner.wasm /js/diner.js /js/blood-audio.min.js /js/blood-dom.min.js /js/blood-gpu.min.js /sitemap.xml /robots.txt; do
   check "GET $path" 200 "$(status "$B$path")"
 done
 for path in /og/home.png /og/c/fasteners.png /og/c/fasteners/socket-head-screws.png /og/p/91251A101.png; do

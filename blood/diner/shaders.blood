@@ -1,0 +1,225 @@
+namespace diner
+
+const VERT_GLSL: str = """
+#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec3 a_color;
+layout(location = 3) in vec3 a_uv_mat;
+uniform mat4 u_view_proj;
+uniform mat4 u_model;
+uniform vec3 u_tint;
+uniform float u_flip; // -1 draws the room's reflection under the floor
+out vec3 v_pos;
+out vec3 v_normal;
+out vec3 v_color;
+out vec2 v_uv;
+flat out float v_mat;
+out vec3 v_at; // in the model itself, so that patterns move along with it
+out vec3 v_side;
+void main() {
+  vec4 p = u_model * vec4(a_pos, 1.0);
+  v_pos = p.xyz;
+  v_normal = mat3(u_model) * a_normal;
+  v_color = a_color * u_tint;
+  v_uv = a_uv_mat.xy;
+  v_mat = a_uv_mat.z;
+  v_at = a_pos;
+  v_side = a_normal;
+  gl_Position = u_view_proj * vec4(p.x, p.y * u_flip, p.z, 1.0);
+}
+"""
+
+const FRAG_GLSL: str = """
+#version 300 es
+precision highp float;
+in vec3 v_pos;
+in vec3 v_normal;
+in vec3 v_color;
+in vec2 v_uv;
+flat in float v_mat;
+in vec3 v_at;
+in vec3 v_side;
+uniform vec3 u_eye;
+uniform float u_flip;
+uniform float u_glass;
+uniform sampler2D u_signs;
+uniform sampler2D u_light;
+uniform vec3 u_feet[8]; // everyone's place on the floor and the size of their shadow
+out vec4 o_color;
+
+const vec3 ROOM_LO = vec3(-9.0, 0.0, -6.0);
+const vec3 ROOM_HI = vec3(9.0, 3.2, 7.0);
+const vec3 SUN = vec3(-0.5189, 0.6187, 0.5888);
+
+vec3 linear(vec3 c) { return pow(c, vec3(2.2)); }
+vec2 on_floor(vec3 p) { return (p.xz - ROOM_LO.xz) / (ROOM_HI.xz - ROOM_LO.xz); }
+
+// 1 where the ceiling has a lamp. `soft` blurs its edge.
+float lamp(vec2 p, float soft) {
+  vec2 q = abs(mod(p + vec2(9.0, 6.0), 3.0) - 1.5) - vec2(0.6, 0.3);
+  return (1.0 - smoothstep(-soft, soft, q.x)) * (1.0 - smoothstep(-soft, soft, q.y));
+}
+
+// What a shiny surface sees in direction r: lamps above, windows around, floor below.
+vec3 mirrored(vec3 p, vec3 r, float soft) {
+  vec3 around = mix(vec3(0.34, 0.31, 0.27), vec3(0.95, 1.0, 1.05), smoothstep(-0.05, 0.12, r.y) * (1.0 - smoothstep(0.3, 0.5, r.y)) * (0.45 + 0.4 * sin(atan(r.x, r.z) * 5.0)));
+  vec3 below = vec3(0.24, 0.21, 0.18);
+  if (r.y < 0.02) return mix(around, below, smoothstep(0.0, -0.4, r.y));
+  vec2 hit = p.xz + r.xz * ((3.2 - p.y) / r.y);
+  vec3 above = vec3(0.5, 0.48, 0.45) + 2.2 * lamp(hit, soft);
+  return mix(around, above, smoothstep(0.15, 0.5, r.y));
+}
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+
+// Smooth blotches about one unit wide, 0 to 1.
+float blotch(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// Lines every `size`, `width` wide, antialiased.
+float grid(vec2 p, vec2 size, float width) {
+  vec2 q = abs(fract(p / size) - 0.5) * size;
+  vec2 w = fwidth(p) + 1e-5;
+  vec2 line = smoothstep(size * 0.5 - width - w, size * 0.5 - width + w * 0.5, q);
+  return max(line.x, line.y) * clamp(size.x * 0.4 / max(w.x, w.y), 0.0, 1.0);
+}
+
+void main() {
+  if (u_flip < 0.0 && v_pos.y < 0.002) discard;
+  vec2 du = dFdx(v_uv), dv = dFdy(v_uv);
+  vec3 srgb = v_color;
+  if (v_uv.x >= 0.0) {
+    // The textures have no smaller versions of themselves, so average over the pixel here.
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 9; i++) {
+      vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) / 3.0;
+      vec4 t = texture(u_signs, v_uv + du * o.x + dv * o.y);
+      sum += vec4(t.rgb * t.a, t.a);
+    }
+    srgb = srgb * (1.0 - sum.a / 9.0) + sum.rgb / 9.0;
+  }
+  vec3 to_eye = u_eye - v_pos;
+  float away = length(to_eye);
+  vec3 v = to_eye / away;
+  vec3 n = normalize(v_normal);
+  if (dot(n, v) < 0.0) n = -n;
+
+  // Its own light: shown as painted.
+  if (v_mat > 2.5 && v_mat < 3.5) { o_color = vec4(srgb, 1.0); return; }
+
+  vec3 base = linear(srgb);
+  bool outside = v_pos.x < -9.05 || v_pos.x > 9.05 || v_pos.z > 7.05 || v_pos.z < -8.0 || v_pos.y > 3.25;
+  if (v_mat > 6.5 && v_mat < 7.5) { // sky
+    vec3 d = -v;
+    vec3 sky = mix(vec3(0.80, 0.88, 0.95), vec3(0.30, 0.55, 0.86), smoothstep(0.0, 0.5, d.y));
+    vec2 q = d.xz / max(d.y + 0.12, 0.05) * 1.6;
+    float cloud = sin(q.x * 1.7 + sin(q.y * 2.3)) * sin(q.y * 1.3 + sin(q.x * 1.9)) + 0.5 * sin(q.x * 4.1 + q.y * 3.0) * sin(q.y * 5.2);
+    sky = mix(sky, vec3(1.0), 0.75 * smoothstep(0.35, 1.2, cloud) * smoothstep(0.02, 0.2, d.y));
+    sky += vec3(1.0, 0.85, 0.6) * pow(max(dot(d, SUN), 0.0), 60.0);
+    o_color = vec4(min(sky, 1.0), 1.0);
+    return;
+  }
+
+  // The surface seen flat on, for patterns
+  vec3 side = abs(v_side);
+  vec2 face = side.y > 0.7 ? v_at.xz : side.x > side.z ? v_at.zy : v_at.xy;
+  float near = 1.0 - smoothstep(2.0, 9.0, away);
+  float gloss = v_mat > 0.5 && v_mat < 1.5 ? 0.5 : 0.0;
+  if (v_mat > 3.5 && v_mat < 4.5) {
+    vec2 tile = floor(v_pos.xz / 0.6);
+    base *= 0.86 + 0.16 * hash(tile);
+    // Veins, at another place in every tile
+    vec2 q = v_pos.xz * 5.0 + 40.0 * hash(tile + 7.0);
+    float vein = blotch(q + 2.0 * blotch(q * 1.7)) * 0.4 + blotch(q * 6.0) * 0.3 + blotch(q * 24.0) * 0.3 * near;
+    base *= 0.93 + 0.13 * vein;
+    base = mix(base, vec3(0.14, 0.12, 0.10), 0.8 * grid(v_pos.xz, vec2(0.6), 0.004));
+    gloss = 0.35;
+  } else if (v_mat > 4.5 && v_mat < 5.5) {
+    vec2 q = vec2(abs(n.x) > abs(n.z) ? v_pos.z : v_pos.x, v_pos.y);
+    q.x += 0.15 * mod(floor(q.y / 0.15), 2.0);
+    base = mix(base * (0.95 + 0.08 * hash(floor(q / vec2(0.3, 0.15)))), vec3(0.45), 0.6 * grid(q, vec2(0.3, 0.15), 0.003));
+    gloss = 0.5;
+  } else if (v_mat > 8.5) { // leaves
+    float leaf = 0.5 * blotch(face * 3.0) + 0.5 * blotch(face * 11.0);
+    base *= 0.45 + 1.1 * leaf;
+  } else if (v_mat > 7.5) { // ceiling panels: pressed fibre with pinholes, on a rail
+    float hole = smoothstep(0.72, 0.8, blotch(v_pos.xz * 70.0)) * near;
+    base *= (0.95 + 0.07 * hash(floor(v_pos.xz / 0.6 + 0.01))) * (1.0 - 0.35 * hole);
+    base = mix(base, vec3(0.62), 0.9 * grid(v_pos.xz + 0.3, vec2(0.6), 0.011));
+  } else if (v_mat > 5.5) {
+    vec2 q = vec2(v_pos.x + v_pos.z, v_pos.y);
+    float plank = floor(q.x / 0.14);
+    float grain = sin(q.x * 190.0 + 3.0 * sin(q.y * 5.0 + plank * 7.0) + sin(q.y * 23.0)) * 0.5 + 0.5;
+    base *= (0.8 + 0.25 * hash(vec2(plank, 3.0))) * mix(1.0, 0.84, grain * near);
+    base *= 0.85 + 0.3 * blotch(q * vec2(18.0, 1.5));
+    gloss = 0.25;
+  } else if (v_mat < 0.5) { // paint, cloth and skin are never quite even
+    base *= 0.94 + 0.07 * blotch(face * 2.3) + 0.05 * blotch(face * 90.0) * near;
+  }
+
+  vec3 light;
+  float open = 1.0;
+  if (outside) {
+    light = mix(vec3(0.36, 0.38, 0.4), vec3(0.62, 0.72, 0.88), n.y * 0.5 + 0.5) + vec3(1.5, 1.35, 1.1) * max(dot(n, SUN), 0.0);
+  } else {
+    vec3 floor_light = texture(u_light, on_floor(v_pos)).rgb;
+    float shade = floor_light.r;
+    if (v_pos.y < 0.5) {
+      for (int i = 0; i < 8; i++) {
+        vec2 q = v_pos.xz - u_feet[i].xy;
+        shade *= 1.0 - 0.6 * exp(-dot(q, q) / u_feet[i].z);
+      }
+    }
+    open = mix(1.0, shade, exp(-v_pos.y * 3.5));
+    open *= 1.0 - 0.3 * exp(-(3.2 - v_pos.y) * 4.0) * (1.0 - abs(n.y));
+    // Corners of the room
+    vec2 wall = min(v_pos.xz - ROOM_LO.xz, ROOM_HI.xz - v_pos.xz);
+    if (abs(n.x) < 0.5) open *= 1.0 - 0.28 * exp(-max(wall.x, 0.0) * 3.0);
+    if (abs(n.z) < 0.5) open *= 1.0 - 0.28 * exp(-max(wall.y, 0.0) * 3.0);
+    light = mix(vec3(0.25, 0.20, 0.15), vec3(0.27, 0.26, 0.26), n.y * 0.5 + 0.5);
+    // Daylight from the windows in the west and the south
+    light += vec3(0.42, 0.50, 0.62) * (max(-n.x * 0.5 + 0.5, 0.0) * exp(-(v_pos.x + 9.0) * 0.28) + max(n.z * 0.5 + 0.5, 0.0) * exp(-(7.0 - v_pos.z) * 0.28)) * 0.7;
+    vec2 cell = floor((v_pos.xz + vec2(7.5, 4.5)) / 3.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 c = (cell + vec2(float(i & 1), float(i >> 1))) * 3.0 - vec2(7.5, 4.5);
+      vec3 l = vec3(c.x, 3.15, c.y) - v_pos;
+      float d2 = dot(l, l);
+      l /= sqrt(d2);
+      light += vec3(1.0, 0.92, 0.80) * (max(dot(n, l), 0.0) * max(l.y, 0.0) * 1.15 / (1.0 + 0.32 * d2));
+    }
+    // Sun: along its ray down to the floor, where the map says which windows it came through.
+    bool ground = v_pos.y < 0.03;
+    vec3 down = v_pos - SUN * (v_pos.y / SUN.y);
+    float sun = ground ? floor_light.b : texture(u_light, on_floor(down)).g;
+    light = light * open + vec3(3.4, 2.8, 1.95) * sun * max(dot(n, SUN), 0.0);
+  }
+
+  vec3 r = reflect(-v, n);
+  float edge = pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 color;
+  if (v_mat > 1.5 && v_mat < 2.5) {
+    vec3 seen = outside ? mix(vec3(0.3), vec3(0.9, 0.95, 1.0), smoothstep(-0.1, 0.3, r.y)) : mirrored(v_pos, r, 0.35);
+    color = base * (seen * (0.55 + 0.45 * open) * 0.95 + light * 0.28);
+  } else {
+    color = base * light;
+    vec3 seen = outside ? vec3(0.75, 0.85, 0.95) * smoothstep(-0.1, 0.4, r.y) : mirrored(v_pos, r, 0.12);
+    color += seen * gloss * (0.035 + 0.5 * edge) * open;
+    color += vec3(2.0, 1.7, 1.2) * gloss * pow(max(dot(r, SUN), 0.0), 60.0) * (outside ? 1.0 : 0.0);
+  }
+  if (outside) color = mix(color, vec3(0.62, 0.74, 0.88), 1.0 - exp(-away * 0.0025));
+  // Things fade as they rise from the floor they are mirrored in, as they do in a floor that is not quite smooth.
+  if (u_flip < 0.0) color = mix(color, vec3(0.42, 0.38, 0.33), clamp(v_pos.y * 0.3, 0.0, 0.9));
+
+  color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+  color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+
+  float alpha = 1.0;
+  if (v_mat > 3.5 && v_mat < 4.5) alpha = mix(0.86, 0.45, edge);
+  if (u_glass > 0.0) { color = vec3(0.9, 0.97, 1.0); alpha = 0.03 + 0.4 * edge; }
+  o_color = vec4(color, alpha);
+}
+"""

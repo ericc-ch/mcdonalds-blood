@@ -1,0 +1,15 @@
+/// The walkable restaurant around the kiosk: a WebGL2 island with its own models, signs, sounds and rules.
+Package {
+    name: "diner"
+    src: "."
+    entry: "diner.root"
+    deps: [
+        Dep { name: "web", caps: [] }
+        Dep { name: "lettering", caps: [] }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "svg", source: .Blood, caps: [] }
+    ]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*"] }
+}

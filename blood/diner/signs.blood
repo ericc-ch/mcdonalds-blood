@@ -1,0 +1,245 @@
+/// Everything printed in the restaurant, drawn as SVG into one texture. The food comes from
+/// `public/kiosk.svg`, the same drawings the kiosk uses.
+namespace diner
+
+const ATLAS_W: u64 = 1024u64
+const ATLAS_H: u64 = 1128u64
+
+const SIGN_SCREEN: u64 = 0u64
+/// The first of four.
+const SIGN_MENUS: u64 = 1u64
+/// The first of three.
+const SIGN_POSTERS: u64 = 5u64
+const SIGN_LOGO: u64 = 8u64
+const SIGN_ORDER: u64 = 9u64
+const SIGN_FASCIA: u64 = 10u64
+const SIGN_THANKS: u64 = 11u64
+const SIGN_EXIT: u64 = 12u64
+const SIGN_RESTROOM: u64 = 13u64
+const SIGN_BROKEN: u64 = 14u64
+const SIGN_FIXED: u64 = 15u64
+const SIGN_PLAY: u64 = 16u64
+const SIGN_WET: u64 = 17u64
+const SIGN_ROAD: u64 = 18u64
+
+/// Where each sign sits in the atlas: x, y, width, height.
+const SIGN_RECTS: [(u64, u64, u64, u64); 19] = [
+    (0, 0, 410, 512),
+    (412, 0, 300, 226), (714, 0, 300, 226), (412, 228, 300, 226), (714, 228, 300, 226),
+    (0, 514, 200, 282), (202, 514, 200, 282), (404, 514, 200, 282),
+    (606, 514, 200, 200),
+    (522, 798, 400, 72), (0, 798, 520, 72),
+    (422, 1032, 256, 72), (808, 606, 140, 64), (808, 514, 180, 90),
+    (0, 890, 256, 140), (258, 890, 256, 140), (0, 1032, 420, 90), (808, 672, 100, 124), (516, 890, 300, 140),
+]
+
+/// The number board changes, so it has a texture of its own.
+const BOARD_W: u64 = 256u64
+const BOARD_H: u64 = 128u64
+
+priv const INK: str = "#292421"
+priv const YELLOW: str = "#ffc72c"
+priv const TILE_RED: str = "#da291c"
+
+fn sign_patch(sign: u64) -> Patch {
+    let (x, y, w, h) = SIGN_RECTS[sign]
+    // Half a pixel in, so that a sign never picks up its neighbour's edge.
+    Patch {
+        u0: (x.to_f32() + 0.5) / ATLAS_W.to_f32(),
+        v0: (y.to_f32() + 0.5) / ATLAS_H.to_f32(),
+        u1: ((x + w).to_f32() - 0.5) / ATLAS_W.to_f32(),
+        v1: ((y + h).to_f32() - 0.5) / ATLAS_H.to_f32(),
+    }
+}
+
+/// One line of text with its middle at `x`.
+priv fn center(mut out: str, text: str, x: f64, y: f64, size: f64, bold: bool, color: str) {
+    lettering.push_line(mut out, text, x - lettering.text_width(text, bold, size) * 0.5, y, size, bold, color)
+}
+
+priv fn fill(mut out: str, x: f64, y: f64, w: f64, h: f64, color: str) {
+    out.push("<rect x=\"${x}\" y=\"${y}\" width=\"${w}\" height=\"${h}\" fill=\"${color}\"/>")
+}
+
+priv fn food(mut out: str, name: str, x: f64, y: f64, w: f64, h: f64) {
+    out.push("<use href=\"#${name}\" x=\"${x}\" y=\"${y}\" width=\"${w}\" height=\"${h}\"/>")
+}
+
+priv fn draw_menu(mut out: str, title: str, dishes: [(str, str, str)]) {
+    fill(mut out, 0.0, 0.0, 300.0, 226.0, "#241a14")
+    fill(mut out, 0.0, 0.0, 300.0, 40.0, YELLOW)
+    center(mut out, title, 150.0, 29.0, 25.0, true, INK)
+    let n = dishes.len()
+    let cell = 300.0 / n.to_f64()
+    for i in 0u64..n {
+        let (art, name, note) = dishes[i]
+        let x = cell * (i.to_f64() + 0.5)
+        food(mut out, art, x - 46.0, 58.0, 92.0, 84.0)
+        center(mut out, name, x, 172.0, if n == 3u64 { 13.0 } else { 17.0 }, true, "#ffffff")
+        center(mut out, note, x, 196.0, 14.0, false, YELLOW)
+    }
+}
+
+priv fn draw_screen(mut out: str) {
+    fill(mut out, 0.0, 0.0, 410.0, 512.0, "#ffffff")
+    food(mut out, "logo", 24.0, 14.0, 40.0, 40.0)
+    let names: [str; 5] = ["Home", "Burgers", "Beverages", "Desserts", "Sides"]
+    let arts: [str; 5] = ["bag", "tall-burger", "cup", "cone", "fries"]
+    for i in 0u64..5u64 {
+        let y = 74.0 + i.to_f64() * 38.0
+        food(mut out, arts[i], 6.0, y, 24.0, 20.0)
+        lettering.push_line(mut out, names[i], 34.0, y + 15.0, 11.0, false, INK)
+    }
+    fill(mut out, 86.0, 0.0, 1.0, 460.0, "#dcdcdc")
+    lettering.push_line(mut out, "Discover our Menu", 100.0, 36.0, 20.0, true, INK)
+    for i in 0u64..4u64 {
+        let x = 100.0 + (i % 2u64).to_f64() * 151.0
+        let y = 52.0 + (i / 2u64).to_f64() * 104.0
+        fill(mut out, x, y, 143.0, 96.0, "#dcdcdc")
+        fill(mut out, x + 1.0, y + 1.0, 141.0, 94.0, "#ffffff")
+        lettering.push_line(mut out, names[i + 1u64], x + 9.0, y + 53.0, 13.0, true, INK)
+        food(mut out, arts[i + 1u64], x + 72.0, y + 12.0, 66.0, 70.0)
+    }
+    out.push("<circle cx=\"247\" cy=\"318\" r=\"36\" fill=\"none\" stroke=\"#bdbdbd\" stroke-width=\"3\"/><path d=\"M222 343L272 293\" stroke=\"#bdbdbd\" stroke-width=\"3\"/>")
+    center(mut out, "Image", 247.0, 322.0, 13.0, false, "#8a8a8a")
+    fill(mut out, 0.0, 460.0, 410.0, 1.0, "#dcdcdc")
+    food(mut out, "bag", 16.0, 466.0, 44.0, 38.0)
+    lettering.push_line(mut out, "Your order", 70.0, 491.0, 14.0, true, INK)
+    fill(mut out, 292.0, 471.0, 106.0, 30.0, YELLOW)
+    center(mut out, "Eat in", 345.0, 491.0, 14.0, true, INK)
+}
+
+priv fn draw_poster(mut out: str, which: u64) {
+    match which {
+        0u64 => {
+            fill(mut out, 0.0, 0.0, 200.0, 282.0, YELLOW)
+            food(mut out, "tall-burger", 14.0, 78.0, 172.0, 143.0)
+            center(mut out, "Tighten up.", 100.0, 48.0, 30.0, true, INK)
+            center(mut out, "The Big Mech is back.", 100.0, 248.0, 16.0, false, INK)
+        }
+        1u64 => {
+            fill(mut out, 0.0, 0.0, 200.0, 282.0, "#f6f2ea")
+            fill(mut out, 0.0, 0.0, 200.0, 62.0, "#1f5f3f")
+            center(mut out, "Employee", 100.0, 28.0, 22.0, true, "#ffffff")
+            center(mut out, "of the month", 100.0, 50.0, 17.0, false, "#ffffff")
+            food(mut out, "nuggets", 35.0, 84.0, 130.0, 108.0)
+            center(mut out, "A box of nuts", 100.0, 228.0, 20.0, true, INK)
+            center(mut out, "11th month running", 100.0, 252.0, 14.0, false, INK)
+        }
+        _ => {
+            fill(mut out, 0.0, 0.0, 200.0, 282.0, TILE_RED)
+            center(mut out, "Over", 100.0, 60.0, 24.0, false, "#ffffff")
+            center(mut out, "1,000,000", 100.0, 104.0, 38.0, true, YELLOW)
+            center(mut out, "parts served", 100.0, 136.0, 24.0, true, "#ffffff")
+            food(mut out, "washers", 45.0, 160.0, 110.0, 92.0)
+        }
+    }
+}
+
+priv fn draw_sign(mut out: str, sign: u64) {
+    match sign {
+        SIGN_SCREEN => draw_screen(mut out),
+        1u64 => draw_menu(mut out, "BURGERS & WRAPS", [
+            ("tall-burger", "Big Mech", "540 ft-lb"), ("burger", "Quarter-20", "76 in-lb"), ("wrap", "Gasket Wrap", "150 psi"),
+        ]),
+        2u64 => draw_menu(mut out, "BEVERAGES", [("cup", "Large Coolant", "Not a drink"), ("bottle", "Threadlocker", "Blue flavor")]),
+        3u64 => draw_menu(mut out, "SIDES", [
+            ("nuggets", "Hex Nuggets", "10 pieces"), ("fries", "Screw Fries", "50 pieces"), ("rings", "O-Ring Rings", "10 pieces"),
+        ]),
+        4u64 => draw_menu(mut out, "DESSERTS", [("cone", "Soft-Serve Spring", "If it works"), ("flurry", "McSwarfy", "Daily chips")]),
+        5u64 | 6u64 | 7u64 => draw_poster(mut out, sign - SIGN_POSTERS),
+        SIGN_LOGO => food(mut out, "logo", 4.0, 4.0, 192.0, 192.0),
+        SIGN_ORDER => {
+            fill(mut out, 0.0, 0.0, 400.0, 72.0, YELLOW)
+            center(mut out, "ORDER HERE", 200.0, 51.0, 44.0, true, INK)
+        }
+        SIGN_FASCIA => {
+            food(mut out, "logo", 6.0, 6.0, 60.0, 60.0)
+            lettering.push_line(mut out, "McDougal's", 82.0, 52.0, 48.0, true, "#ffffff")
+            lettering.push_line(mut out, "since yesterday", 366.0, 51.0, 20.0, false, YELLOW)
+        }
+        SIGN_THANKS => center(mut out, "THANK YOU", 128.0, 49.0, 38.0, true, "#ffffff"),
+        SIGN_EXIT => {
+            fill(mut out, 0.0, 0.0, 140.0, 64.0, "#14854a")
+            center(mut out, "EXIT", 70.0, 47.0, 42.0, true, "#ffffff")
+        }
+        SIGN_RESTROOM => {
+            fill(mut out, 0.0, 0.0, 180.0, 90.0, "#2b2b2d")
+            center(mut out, "RESTROOM", 90.0, 36.0, 26.0, true, "#ffffff")
+            center(mut out, "The code is on", 90.0, 59.0, 15.0, false, YELLOW)
+            center(mut out, "your receipt", 90.0, 77.0, 15.0, false, YELLOW)
+        }
+        SIGN_BROKEN => {
+            fill(mut out, 0.0, 0.0, 256.0, 140.0, "#ffffff")
+            fill(mut out, 0.0, 0.0, 256.0, 46.0, TILE_RED)
+            center(mut out, "OUT OF ORDER", 128.0, 34.0, 29.0, true, "#ffffff")
+            center(mut out, "Waiting for a part:", 128.0, 78.0, 20.0, false, INK)
+            center(mut out, "one soft-serve spring", 128.0, 104.0, 20.0, true, INK)
+            center(mut out, "since 1994", 128.0, 128.0, 15.0, false, "#6b6b6b")
+        }
+        SIGN_FIXED => {
+            fill(mut out, 0.0, 0.0, 256.0, 140.0, "#ffffff")
+            fill(mut out, 0.0, 0.0, 256.0, 46.0, "#14854a")
+            center(mut out, "IT WORKS", 128.0, 34.0, 29.0, true, "#ffffff")
+            center(mut out, "Nobody touch it.", 128.0, 96.0, 26.0, true, INK)
+        }
+        SIGN_PLAY => {
+            center(mut out, "TORQUE ZONE", 210.0, 48.0, 46.0, true, YELLOW)
+            center(mut out, "Please play to 35 ft-lb only", 210.0, 78.0, 20.0, false, "#ffffff")
+        }
+        SIGN_WET => {
+            fill(mut out, 0.0, 0.0, 100.0, 124.0, YELLOW)
+            center(mut out, "WET", 50.0, 44.0, 32.0, true, INK)
+            center(mut out, "FLOOR", 50.0, 72.0, 26.0, true, INK)
+            center(mut out, "It's coolant", 50.0, 102.0, 15.0, false, INK)
+        }
+        _ => {
+            fill(mut out, 0.0, 0.0, 300.0, 140.0, TILE_RED)
+            center(mut out, "McWrench", 150.0, 66.0, 52.0, true, YELLOW)
+            center(mut out, "Drive-thru: bring", 150.0, 98.0, 20.0, false, "#ffffff")
+            center(mut out, "your own forklift", 150.0, 122.0, 20.0, false, "#ffffff")
+        }
+    }
+}
+
+priv fn document(w: u64, h: u64, art: str, body: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w}\" height=\"${h}\" viewBox=\"0 0 ${w} ${h}\"><defs>${art}</defs>${body}</svg>"
+}
+
+/// The pictures of `public/kiosk.svg`, without the document around them.
+fn pictures_of(file: str) -> str {
+    let start = std.text.find(file, "<symbol") catch { std.NotFound => return "" }
+    let end = std.text.find(file, "</svg>") catch { std.NotFound => return "" }
+    file[start..end].clone()
+}
+
+/// Draws one sign into its place in `atlas`.
+fn paint_sign(mut atlas: Vec<u8>, sign: u64, art: str) fails { svg.Error } {
+    let (x, y, w, h) = SIGN_RECTS[sign]
+    let body = ""
+    draw_sign(mut body, sign)
+    let picture = svg.render(std.bytes.of_str(document(w, h, art, body)), w, h)?
+    for row in 0u64..h {
+        let from = row * w * 4u64
+        let to = ((y + row) * ATLAS_W + x) * 4u64
+        for i in 0u64..w * 4u64 { atlas[to + i] = picture.pixels[from + i] }
+    }
+}
+
+/// The board over the counter: the number being served, or a slogan.
+fn paint_board(serving: Option<u32>) -> Vec<u8> fails { svg.Error } {
+    let body = ""
+    fill(mut body, 0.0, 0.0, 256.0, 128.0, "#101214")
+    match serving {
+        .Some(n) => {
+            center(mut body, "NOW SERVING", 128.0, 32.0, 24.0, true, "#8de0a4")
+            center(mut body, "${n}", 128.0, 112.0, 86.0, true, "#ffffff")
+        }
+        .None => {
+            center(mut body, "PREPARING", 128.0, 32.0, 24.0, true, YELLOW)
+            center(mut body, "- - -", 128.0, 100.0, 60.0, true, "#ffffff")
+        }
+    }
+    let picture = svg.render(std.bytes.of_str(document(BOARD_W, BOARD_H, "", body)), BOARD_W, BOARD_H)?
+    move picture.pixels
+}

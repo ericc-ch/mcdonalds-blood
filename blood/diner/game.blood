@@ -1,0 +1,547 @@
+/// The rules: walking, what E does, how an order goes, and what everyone else is up to. No browser in here.
+namespace diner
+
+const EYE_HEIGHT: f32 = 1.62
+priv const RADIUS: f32 = 0.27
+priv const WALK_SPEED: f32 = 2.7
+priv const RUN_SPEED: f32 = 4.6
+/// How far you can reach, on the floor plan.
+priv const REACH: f32 = 1.75
+priv const COOKING_SECONDS: f32 = 9.0
+const TRAY_SLOTS: u64 = 8u64
+
+@derive(Copy)
+struct View {
+    eye: math.Vec3
+    yaw: f32
+    pitch: f32
+}
+
+/// Where the order is.
+@derive(Copy, Eq, Show)
+enum Step {
+    Browse
+    Cooking
+    Ready
+    Carry
+    Eating
+    Tidy
+    Full
+}
+
+@derive(Copy, Eq, Show)
+enum Mode {
+    /// At a kiosk, with the page's own screen in front.
+    Kiosk(u64)
+    /// The camera is on its way from or to one.
+    Glide
+    Walk
+    Sit(u64)
+    Slide
+}
+
+@derive(Copy, Eq, Show)
+enum Sound {
+    Tap
+    Footstep
+    Crunch
+    Chime
+    Fryer
+    Whoosh
+    Nuts
+    Slip
+    Fanfare
+}
+
+@derive(Copy, Eq, Show)
+enum Effect {
+    Play(Sound)
+    OpenKiosk(u64)
+    Leave
+}
+
+/// What the player is holding down.
+@derive(Copy)
+struct Input {
+    /// Right and forward, each -1 to 1.
+    side: f32
+    ahead: f32
+    run: bool
+}
+
+@derive(Copy, Eq)
+enum Role {
+    Cashier
+    Cook
+    /// Has been choosing since lunch.
+    Decider
+    Wanderer
+    Diner
+}
+
+struct Person {
+    role: Role
+    looks: Looks
+    pose: Pose
+    /// Distance walked along their route.
+    walked: f32
+}
+
+struct Game {
+    mode: Mode
+    view: View
+    velocity: math.Vec2
+    stride: f32
+    step: Step
+    /// Dishes ordered, then dishes on the tray.
+    order: Vec<u64>
+    number: u32
+    cooking: f32
+    seconds: f32
+    receipt: bool
+    door: f32
+    door_open: bool
+    has_spring: bool
+    cones_fixed: bool
+    drinks: u32
+    sliding: f32
+    slipping: f32
+    next_fryer: f32
+    toast: str
+    toast_left: f32
+    people: Vec<Person>
+    calm: bool
+}
+
+fn Game.new(calm: bool) -> Game {
+    let standing: [(Role, f32, f32, f32, u32, u32, u32, u32); 8] = [
+        (.Cashier, 0.6, -3.4, 3.14159, 0xd9a47au32, 0x3a2418u32, 0xda291cu32, 0x2a2b2eu32),
+        (.Cook, -3.3, -4.88, 0.0, 0x8a5a3cu32, 0x17110eu32, 0xda291cu32, 0x2a2b2eu32),
+        (.Decider, 0.62, -0.12, 3.14159, 0xf0c49au32, 0xb5793au32, 0x3f6fa3u32, 0x4a4f57u32),
+        (.Wanderer, 2.3, -1.5, 1.57, 0xc58a5eu32, 0x2a1b12u32, 0x7a9a5au32, 0x39424eu32),
+        (.Diner, -7.85, -0.38, 0.0, 0xe8b98eu32, 0x8b8b8bu32, 0xf0ece2u32, 0x5b5148u32),
+        (.Diner, -7.85, 0.53, 3.14159, 0x6f4630u32, 0x120d0au32, 0xe0a030u32, 0x39424eu32),
+        (.Diner, -5.12, 1.2, -1.5708, 0xf2cda6u32, 0x7a2f1bu32, 0x8a4a78u32, 0x2f3540u32),
+        (.Diner, 3.32, 3.6, 1.5708, 0xb77a50u32, 0x1c1410u32, 0x37506bu32, 0x6a5a48u32),
+    ]
+    let people: Vec<Person> = []
+    for i in 0u64..8u64 {
+        let (role, x, z, yaw, skin, hair, top, legs) = standing[i]
+        let pose = Pose.standing(vec3(x, 0.0, z), yaw)
+        if role == Role.Diner {
+            pose.sitting = true
+            pose.seat = 0.44
+        }
+        let cap = role == Role.Cashier || role == Role.Cook
+        people.push(Person { role, looks: Looks { skin, hair, top, legs, cap }, pose, walked: 0.0 })
+    }
+    Game {
+        mode: .Kiosk(0u64),
+        view: View { eye: vec3(-0.62, EYE_HEIGHT, 2.4), yaw: 0.0, pitch: 0.0 },
+        velocity: math.Vec2.ZERO, stride: 0.0, step: .Browse, order: [], number: 41u32, cooking: 0.0, seconds: 0.0,
+        receipt: false, door: 0.0, door_open: false, has_spring: false, cones_fixed: false, drinks: 0u32,
+        sliding: 0.0, slipping: 0.0, next_fryer: 14.0, toast: "", toast_left: 0.0, people: move people, calm,
+    }
+}
+
+fn Game.say(mut g: Game, text: str) {
+    g.toast = text.clone()
+    g.toast_left = 2.6 + 0.045 * text.len().to_f32()
+}
+
+fn Game.goal(g: Game) -> str {
+    match g.step {
+        .Browse => "Order something at a kiosk",
+        .Cooking => "Wait for number ${g.number}",
+        .Ready => "Number ${g.number} is ready at the counter",
+        .Carry => "Find a free seat",
+        .Eating => "Eat your order (${g.order.len()} left)",
+        .Tidy => "Take the tray to the bin",
+        .Full => "Done. You could go back to work now",
+    }
+}
+
+/// Is there a tray in the player's hands?
+fn Game.carrying(g: Game) -> bool { (g.step == .Carry || g.step == .Tidy) && !(g.mode is .Sit(_)) }
+
+/// Puts an order in from the kiosk. `dishes` are the names nav.js uses.
+fn Game.place_order(mut g: Game, dishes: [str]) {
+    if g.step != .Browse && g.step != .Full {
+        g.say("One tray at a time. Finish number ${g.number} first.")
+        return
+    }
+    g.order.clear()
+    for i in 0u64..dishes.len() {
+        if dish_named(dishes[i]) is .Some(d) {
+            if DISHES[d] == "cone" { g.has_spring = true }
+            if g.order.len() < TRAY_SLOTS { g.order.push(d) }
+        }
+    }
+    if g.order.is_empty() {
+        g.say("Your order is empty. Add something first.")
+        return
+    }
+    g.step = .Cooking
+    g.number += 1u32
+    g.cooking = COOKING_SECONDS
+    g.receipt = true
+    g.say("You are number ${g.number}. The kiosk hands you a receipt.")
+}
+
+/// What E would do here, or nothing if it would do nothing.
+fn Game.label(g: Game, what: Use) -> Option<str> {
+    match what {
+        .Kiosk(_) => if g.carrying() { .None } else { .Some("Use the kiosk") },
+        .Counter => match g.step {
+            .Ready => .Some("Take your tray"),
+            _ => .Some("Talk to the cashier"),
+        },
+        .Cones => if g.cones_fixed { .Some("Have a soft serve") } else if g.has_spring { .Some("Fit your Soft-Serve Spring") } else { .Some("Try the ice-cream machine") },
+        .Drinks => .Some("Fill a cup"),
+        .Bin => if g.step == .Tidy { .Some("Empty your tray") } else { .Some("Look in the bin") },
+        .Seat(_) => if g.step == .Tidy { .None } else { .Some("Sit down") },
+        .Slide => if g.carrying() { .None } else { .Some("Go down the slide") },
+        .Closet => if g.door_open { .None } else if g.receipt { .Some("Enter the code from your receipt") } else { .Some("Try the restroom") },
+        .Exit => .Some("Go back to work"),
+        .Mascot => .Some("Shake hands with Torky"),
+    }
+}
+
+/// The nearest thing in reach that the player is looking at.
+fn Game.target(g: Game, room: Room) -> Option<Use> {
+    if g.mode != .Walk { return .None }
+    let dir = look(g.view.yaw, g.view.pitch)
+    let best: Option<Use> = .None
+    let best_score = 0.72
+    for i in 0u64..room.spots.len() {
+        let spot = room.spots[i]
+        let to = spot.at.sub(g.view.eye)
+        let flat = math.Vec2.new(to.x, to.z).length()
+        if flat > REACH { continue }
+        // Straight ahead counts most, but something right at your feet need not be stared at.
+        let facing = dir.dot(to.normalize_or_zero())
+        let score = facing + 0.25 * (1.0 - flat / REACH)
+        if score > best_score && g.label(spot.what) is .Some(_) {
+            best = .Some(spot.what)
+            best_score = score
+        }
+    }
+    best
+}
+
+fn Game.use_it(mut g: Game, room: Room, what: Use, mut out: Vec<Effect>) {
+    match what {
+        .Kiosk(i) => {
+            if i == 3u64 {
+                g.say("They have been deciding since lunch. Try another one.")
+            } else {
+                out.push(.OpenKiosk(i))
+            }
+        }
+        .Counter => g.talk(mut out),
+        .Cones => {
+            if g.cones_fixed {
+                g.say("One perfect coil. It bounces.")
+                out.push(.Play(.Crunch))
+            } else if g.has_spring {
+                g.cones_fixed = true
+                g.say("Click. It hums. The whole restaurant turns around.")
+                out.push(.Play(.Fanfare))
+            } else {
+                g.say("It needs one spring. There is a Soft-Serve Spring on the menu.")
+                out.push(.Play(.Tap))
+            }
+        }
+        .Drinks => {
+            let flavors: [str; 4] = ["Coolant, 3 °C. Free refills.", "Cutting oil. Full-bodied.", "Way lube. Thick, with a slow finish.", "Diet threadlocker. Your lips are now sealed."]
+            g.say(flavors[(g.drinks % 4u32).to_u64()])
+            g.drinks += 1u32
+            out.push(.Play(.Whoosh))
+        }
+        .Bin => {
+            if g.step == .Tidy {
+                g.step = .Full
+                g.say("The bin says thank you. It means it.")
+                out.push(.Play(.Nuts))
+            } else {
+                g.say("It says thank you. You have not done anything yet.")
+            }
+        }
+        .Seat(i) => {
+            g.mode = .Sit(i)
+            g.velocity = math.Vec2.ZERO
+            g.view = View { eye: room.seats[i].eye, yaw: room.seats[i].yaw, pitch: -0.5 }
+            if g.step == .Carry { g.step = .Eating }
+            out.push(.Play(.Tap))
+        }
+        .Slide => {
+            g.mode = .Slide
+            g.sliding = 0.0
+            out.push(.Play(.Whoosh))
+        }
+        .Closet => {
+            if g.receipt {
+                g.door_open = true
+                g.say("1/4-20 works. It is a parts closet. It was always a parts closet.")
+                out.push(.Play(.Fanfare))
+            } else {
+                g.say("Locked. The code is on your receipt, and you have no receipt.")
+                out.push(.Play(.Tap))
+            }
+        }
+        .Exit => out.push(.Leave),
+        .Mascot => {
+            g.say("Torky says: \"Lefty loosey.\" He does not elaborate.")
+            out.push(.Play(.Nuts))
+        }
+    }
+}
+
+priv fn Game.talk(mut g: Game, mut out: Vec<Effect>) {
+    match g.step {
+        .Browse => g.say("\"Hi! You can order at the kiosk. Please order at the kiosk.\""),
+        .Cooking => g.say("\"Number ${g.number}? It's still being tightened.\""),
+        .Ready => {
+            g.step = .Carry
+            g.say("\"Number ${g.number}! Mind the edges.\"")
+            out.push(.Play(.Tap))
+        }
+        .Carry | .Eating => g.say("\"Anything loose? No? Enjoy.\""),
+        .Tidy => g.say("\"The bin is by the door. It's very polite.\""),
+        .Full => g.say("\"Come again. Righty tighty.\""),
+    }
+    out.push(.Play(.Tap))
+}
+
+/// Eats one dish, sitting down.
+fn Game.bite(mut g: Game, mut out: Vec<Effect>) {
+    if g.step != .Eating { return }
+    let dish = g.order.pop() catch { std.NotFound => return }
+    g.say(dish_taste(dish))
+    out.push(.Play(.Crunch))
+    if g.order.is_empty() { g.step = .Tidy }
+}
+
+fn Game.stand_up(mut g: Game, room: Room) {
+    if g.mode is .Sit(i) {
+        let seat = room.seats[i]
+        g.view = View { eye: seat.out.add(vec3(0.0, EYE_HEIGHT, 0.0)), yaw: g.view.yaw, pitch: 0.0 }
+        g.mode = .Walk
+        // Dinner comes along.
+        if g.step == .Eating { g.step = .Carry }
+    }
+}
+
+fn look(yaw: f32, pitch: f32) -> math.Vec3 {
+    let (sy, cy) = std.f32.sin_cos(yaw)
+    let (sp, cp) = std.f32.sin_cos(pitch)
+    vec3(-sy * cp, sp, -cy * cp)
+}
+
+fn Game.turn(mut g: Game, right: f32, down: f32) {
+    g.view.yaw = g.view.yaw - right
+    g.view.pitch = std.f32.max(-1.45, std.f32.min(1.45, g.view.pitch - down))
+}
+
+/// Pushes a circle at (x, z) out of everything solid. Twice, for corners.
+fn clear_of(room: Room, door_shut: bool, x: f32, z: f32) -> math.Vec2 {
+    let at = math.Vec2.new(x, z)
+    for _ in 0u32..2u32 {
+        for i in 0u64..room.solids.len() { at = pushed_out(room.solids[i], at) }
+        if door_shut { at = pushed_out(closet_door(), at) }
+    }
+    at
+}
+
+priv fn pushed_out(solid: math.Aabb, at: math.Vec2) -> math.Vec2 {
+    if solid.max.y < 0.2 || solid.min.y > 1.7 { return at }
+    let near = math.Vec2.new(std.f32.max(solid.min.x, std.f32.min(solid.max.x, at.x)), std.f32.max(solid.min.z, std.f32.min(solid.max.z, at.y)))
+    let away = at.sub(near)
+    let dist = away.length()
+    if dist >= RADIUS { return at }
+    if dist > 0.0001 { return near.add(away.scale(RADIUS / dist)) }
+    // Inside: leave by the nearest side.
+    let (w, e, n, s) = (at.x - solid.min.x, solid.max.x - at.x, at.y - solid.min.z, solid.max.z - at.y)
+    let least = std.f32.min(std.f32.min(w, e), std.f32.min(n, s))
+    if least == w {
+        math.Vec2.new(solid.min.x - RADIUS, at.y)
+    } else if least == e {
+        math.Vec2.new(solid.max.x + RADIUS, at.y)
+    } else if least == n {
+        math.Vec2.new(at.x, solid.min.z - RADIUS)
+    } else {
+        math.Vec2.new(at.x, solid.max.z + RADIUS)
+    }
+}
+
+/// Moves everything on by `dt` seconds.
+fn Game.tick(mut g: Game, room: Room, input: Input, dt: f32, mut out: Vec<Effect>) {
+    g.seconds += dt
+    g.toast_left = std.f32.max(0.0, g.toast_left - dt)
+    if g.door_open { g.door = std.f32.min(1.0, g.door + dt * 1.2) }
+    if g.step == .Cooking {
+        g.cooking -= dt
+        if g.cooking <= 0.0 {
+            g.step = .Ready
+            g.say("Ding! Number ${g.number}.")
+            out.push(.Play(.Chime))
+        }
+    }
+    g.next_fryer -= dt
+    if g.next_fryer <= 0.0 {
+        g.next_fryer = 26.0
+        if !(g.mode is .Kiosk(_)) { out.push(.Play(.Fryer)) }
+    }
+    g.move_people(dt)
+    match g.mode {
+        .Walk => g.walk(room, input, dt, mut out),
+        .Slide => g.slide(dt, mut out),
+        .Sit(_) => if input.ahead < -0.5 { g.stand_up(room) },
+        _ => (),
+    }
+}
+
+priv fn Game.walk(mut g: Game, room: Room, input: Input, dt: f32, mut out: Vec<Effect>) {
+    let (sin, cos) = std.f32.sin_cos(g.view.yaw)
+    let want = math.Vec2.new(cos * input.side - sin * input.ahead, -sin * input.side - cos * input.ahead)
+    let size = want.length()
+    if size > 1.0 { want = want.scale(1.0 / size) }
+    let (x, z) = (g.view.eye.x, g.view.eye.z)
+    let pit = in_pit(x, z)
+    let speed = if pit { 1.1 } else if input.run { RUN_SPEED } else { WALK_SPEED }
+    // Coolant has no grip: you keep going the way you were going.
+    let wet = in_puddle(x, z)
+    let grip = if wet { 0.7 } else { 11.0 }
+    g.velocity = g.velocity.lerp(want.scale(speed), std.f32.min(1.0, grip * dt))
+    if wet && g.slipping <= 0.0 && g.velocity.length() > 1.5 {
+        g.slipping = 4.0
+        g.velocity = g.velocity.scale(1.6)
+        g.say("There was a sign.")
+        out.push(.Play(.Slip))
+    }
+    g.slipping = std.f32.max(0.0, g.slipping - dt)
+
+    // Small steps, so that a slow frame cannot jump through a wall.
+    let moved = g.velocity.scale(dt)
+    let parts = std.f32.ceil(moved.length() / 0.1).to_u32()
+    let at = math.Vec2.new(x, z)
+    for _ in 0u32..parts {
+        let next = at.add(moved.scale(1.0 / parts.to_f32()))
+        for i in 0u64..g.people.len() {
+            let p = g.people[i].pose
+            if p.sitting { continue }
+            let away = next.sub(math.Vec2.new(p.at.x, p.at.z))
+            let dist = away.length()
+            if dist < 0.55 && dist > 0.001 { next = next.add(away.scale(0.55 / dist - 1.0)) }
+        }
+        at = clear_of(room, g.door < 0.6, next.x, next.y)
+    }
+    let gone = at.sub(math.Vec2.new(x, z)).length()
+    let before = g.stride
+    g.stride += gone * 4.2
+    if (g.stride / std.f32.PI).to_u32() != (before / std.f32.PI).to_u32() { out.push(.Play(if pit { .Nuts } else { .Footstep })) }
+    let bob = if g.calm { 0.0 } else { std.f32.abs(std.f32.sin(g.stride)) * 0.028 * std.f32.min(1.0, g.velocity.length()) }
+    let height = EYE_HEIGHT + bob - if pit { 0.22 } else { 0.0 }
+    g.view.eye = vec3(at.x, g.view.eye.y + (height - g.view.eye.y) * std.f32.min(1.0, dt * 14.0), at.y)
+}
+
+priv fn Game.slide(mut g: Game, dt: f32, mut out: Vec<Effect>) {
+    // Up the ladder for the first part, down for the rest.
+    g.sliding += dt / 2.6
+    let t = g.sliding
+    if t < 0.42 {
+        let k = t / 0.42
+        g.view.eye = vec3(7.2, EYE_HEIGHT, -1.7).lerp(vec3(8.0, 2.55, -1.8), k * k * (3.0 - 2.0 * k))
+        g.view.yaw = g.view.yaw + angle_to(g.view.yaw, 0.0) * std.f32.min(1.0, dt * 6.0)
+        g.view.pitch = g.view.pitch * (1.0 - std.f32.min(1.0, dt * 6.0))
+    } else if t < 1.0 {
+        let k = (t - 0.42) / 0.58
+        g.view.eye = slide_at(k * k).add(vec3(0.0, 0.8, 0.0))
+        g.view.yaw = g.view.yaw * 0.9
+        g.view.pitch = -0.35 * std.f32.sin(k * std.f32.PI)
+    } else {
+        g.mode = .Walk
+        g.velocity = math.Vec2.new(0.0, -1.6)
+        g.say("You are now 4% zinc.")
+        out.push(.Play(.Nuts))
+    }
+}
+
+/// The short way round from one heading to another.
+fn angle_to(from: f32, to: f32) -> f32 {
+    let turn = std.f32.PI * 2.0
+    let diff = to - from
+    diff - turn * std.f32.round(diff / turn)
+}
+
+/// A point `walked` metres along a loop, and the heading there.
+priv fn along_loop(points: [(f32, f32)], walked: f32) -> (math.Vec2, f32) {
+    let left = walked
+    let i = 0u64
+    loop {
+        let (x0, z0) = points[i]
+        let (x1, z1) = points[(i + 1u64) % points.len()]
+        let (from, to) = (math.Vec2.new(x0, z0), math.Vec2.new(x1, z1))
+        let len = from.distance(to)
+        if left <= len {
+            let dir = to.sub(from).scale(1.0 / len)
+            return (from.add(dir.scale(left)), std.f32.atan2(-dir.x, -dir.y))
+        }
+        left = left - len
+        i = (i + 1u64) % points.len()
+    }
+}
+
+priv fn Game.move_people(mut g: Game, dt: f32) {
+    let eye = g.view.eye
+    let party = g.cones_fixed && !(g.mode is .Kiosk(_))
+    for i in 0u64..g.people.len() {
+        let role = g.people[i].role
+        let pose = g.people[i].pose
+        let phase = g.seconds + i.to_f32() * 1.7
+        match role {
+            .Cashier => pose.reach = 0.55 + 0.1 * std.f32.sin(phase * 2.2),
+            .Decider => {
+                pose.reach = 0.3 + 0.7 * std.f32.max(0.0, std.f32.sin(phase * 0.7))
+                pose.head_pitch = -0.1
+            }
+            .Cook => {
+                // Grill, fryer, and a moment of work at each end
+                let run = 5.2
+                let cycle = std.f32.fract(phase / 14.0) * 2.0
+                let there = cycle < 1.0
+                let k = std.f32.min(1.0, (if there { cycle } else { cycle - 1.0 }) / 0.55)
+                let x = if there { -3.3 + run * k } else { 1.9 - run * k }
+                pose.at = vec3(x, 0.0, -4.88)
+                pose.walk = if k < 1.0 { 1.0 } else { 0.0 }
+                pose.stride = x * 4.2
+                pose.reach = if k < 1.0 { 0.2 } else { 0.8 + 0.2 * std.f32.sin(phase * 7.0) }
+                let heading = if k >= 1.0 { 0.0 } else if there { -1.5708 } else { 1.5708 }
+                pose.yaw = pose.yaw + angle_to(pose.yaw, heading) * std.f32.min(1.0, dt * 8.0)
+            }
+            .Wanderer => {
+                let to_you = math.Vec2.new(eye.x - pose.at.x, eye.z - pose.at.z).length()
+                let go = to_you > 0.95 || g.mode is .Kiosk(_)
+                pose.walk = pose.walk + ((if go { 1.0 } else { 0.0 }) - pose.walk) * std.f32.min(1.0, dt * 6.0)
+                g.people[i].walked = g.people[i].walked + 1.05 * pose.walk * dt
+                let (at, heading) = along_loop([(2.4, -1.5), (-2.6, -1.5), (-2.6, 2.7), (2.4, 2.7)], g.people[i].walked)
+                pose.at = vec3(at.x, 0.0, at.y)
+                pose.yaw = pose.yaw + angle_to(pose.yaw, heading) * std.f32.min(1.0, dt * 5.0)
+                pose.stride = pose.stride + 4.6 * pose.walk * dt
+            }
+            .Diner => {
+                let chew = std.f32.fract(phase / 5.0)
+                pose.reach = 0.75
+                pose.bite = if chew < 0.4 { std.f32.sin(chew / 0.4 * std.f32.PI) } else { 0.0 }
+                pose.head_pitch = -0.22 + 0.03 * std.f32.sin(phase * 5.0)
+            }
+        }
+        // People look at whoever comes close, and at whoever fixes the ice-cream machine.
+        let to = eye.sub(pose.at)
+        let near = math.Vec2.new(to.x, to.z).length() < 2.8 || party
+        let heading = angle_to(pose.yaw, std.f32.atan2(-to.x, -to.z))
+        let want = if near && std.f32.abs(heading) < 1.9 && !(g.mode is .Kiosk(_)) { std.f32.max(-1.2, std.f32.min(1.2, heading)) } else { 0.0 }
+        pose.head_yaw = pose.head_yaw + (want - pose.head_yaw) * std.f32.min(1.0, dt * 5.0)
+        g.people[i].pose = pose
+    }
+}

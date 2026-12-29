@@ -1,0 +1,173 @@
+namespace diner
+
+priv const CELL: f32 = 0.1
+priv const COLS: u64 = 200u64
+priv const ROWS: u64 = 160u64
+
+priv fn middle(col: u64, row: u64) -> math.Vec2 { math.Vec2.new(-10.0 + col.to_f32() * CELL, -8.0 + row.to_f32() * CELL) }
+
+priv fn is_free(room: Room, door_shut: bool, at: math.Vec2) -> bool {
+    clear_of(room, door_shut, at.x, at.y).distance(at) < 0.001
+}
+
+/// Everywhere the player can walk to after stepping back from the first kiosk.
+priv fn reachable(room: Room, door_shut: bool) -> Vec<math.Vec2> {
+    let seen: Vec<bool> = std.Vec.filled(COLS * ROWS, false)
+    // -0.6, 3.0
+    let start = 110u64 * COLS + 94u64
+    seen[start] = true
+    let queue: Vec<u64> = [start]
+    let out: Vec<math.Vec2> = []
+    let next = 0u64
+    while next < queue.len() {
+        let i = queue[next]
+        next += 1u64
+        let (col, row) = (i % COLS, i / COLS)
+        out.push(middle(col, row))
+        if col == 0u64 || row == 0u64 || col == COLS - 1u64 || row == ROWS - 1u64 { continue }
+        let around: [u64; 4] = [i - 1u64, i + 1u64, i - COLS, i + COLS]
+        for k in 0u64..4u64 {
+            let n = around[k]
+            if !seen[n] && is_free(room, door_shut, middle(n % COLS, n / COLS)) {
+                seen[n] = true
+                queue.push(n)
+            }
+        }
+    }
+    out
+}
+
+/// Stands at `at` and looks straight at `spot`.
+priv fn facing(mut g: Game, at: math.Vec2, spot: Spot) {
+    let eye = vec3(at.x, EYE_HEIGHT, at.y)
+    let to = spot.at.sub(eye).normalize_or_zero()
+    g.mode = .Walk
+    g.view = View { eye, yaw: std.f32.atan2(-to.x, -to.z), pitch: std.f32.asin(to.y) }
+}
+
+/// Walks up to the first place from which E does `what`. False if there is none.
+priv fn go_to(mut g: Game, room: Room, floor: [math.Vec2], what: Use) -> bool {
+    for i in 0u64..room.spots.len() {
+        if room.spots[i].what != what { continue }
+        for k in 0u64..floor.len() {
+            if floor[k].distance(math.Vec2.new(room.spots[i].at.x, room.spots[i].at.z)) > 1.75 { continue }
+            facing(mut g, floor[k], room.spots[i])
+            if g.target(room) is .Some(found) { if found == what { return true } }
+        }
+    }
+    false
+}
+
+priv const STILL: Input = Input { side: 0.0, ahead: 0.0, run: false }
+
+priv fn wait(mut g: Game, room: Room, seconds: f32) {
+    let out: Vec<Effect> = []
+    for _ in 0u32..(seconds / 0.05).to_u32() { g.tick(room, STILL, 0.05, mut out) }
+}
+
+test "everything can be walked to, and nothing outside can" {
+    let room = Room.build(0.8)
+    let floor = reachable(room, true)
+    for i in 0u64..floor.len() {
+        assert floor[i].x > WEST && floor[i].x < EAST && floor[i].y > NORTH && floor[i].y < SOUTH
+    }
+    let g = Game.new(true)
+    for i in 0u64..room.spots.len() { assert go_to(mut g, room, floor, room.spots[i].what) }
+    for i in 0u64..room.seats.len() { assert is_free(room, true, math.Vec2.new(room.seats[i].out.x, room.seats[i].out.z)) }
+}
+
+test "the closet opens with the code from a receipt" {
+    let room = Room.build(0.8)
+    let floor = reachable(room, true)
+    let g = Game.new(true)
+    let out: Vec<Effect> = []
+    assert go_to(mut g, room, floor, .Closet)
+    g.use_it(room, .Closet, mut out)
+    assert !g.door_open
+    g.place_order(["fries"])
+    g.use_it(room, .Closet, mut out)
+    wait(mut g, room, 2.0)
+    assert g.door >= 1.0
+    let inside = reachable(room, false)
+    let deepest = 0.0
+    for i in 0u64..inside.len() { deepest = std.f32.min(deepest, inside[i].y) }
+    assert deepest < -6.5 && deepest > -7.7
+}
+
+test "an order goes from the kiosk to the bin" {
+    let room = Room.build(0.8)
+    let floor = reachable(room, true)
+    let g = Game.new(true)
+    let out: Vec<Effect> = []
+    g.place_order(["burger", "nonsense", "fries"])
+    assert g.step == Step.Cooking && g.order.len() == 2u64 && g.number == 42u32
+    assert go_to(mut g, room, floor, .Counter)
+    g.use_it(room, .Counter, mut out)
+    assert g.step == Step.Cooking
+    wait(mut g, room, 10.0)
+    assert g.step == Step.Ready
+    g.use_it(room, .Counter, mut out)
+    assert g.step == Step.Carry && g.carrying()
+    assert go_to(mut g, room, floor, .Seat(0u64))
+    g.use_it(room, .Seat(0u64), mut out)
+    assert g.step == Step.Eating && !g.carrying()
+    g.bite(mut out)
+    // Getting up halfway takes the rest along.
+    g.stand_up(room)
+    assert g.step == Step.Carry && g.order.len() == 1u64
+    g.use_it(room, .Seat(3u64), mut out)
+    g.bite(mut out)
+    assert g.step == Step.Tidy
+    g.stand_up(room)
+    assert go_to(mut g, room, floor, .Bin)
+    g.use_it(room, .Bin, mut out)
+    assert g.step == Step.Full && !g.carrying()
+    g.place_order(["cup"])
+    assert g.step == Step.Cooking && g.number == 43u32
+}
+
+test "an empty order is no order, and a second one waits" {
+    let g = Game.new(true)
+    g.place_order([""])
+    assert g.step == Step.Browse
+    g.place_order(["cup", "cup", "cup", "cup", "cup", "cup", "cup", "cup", "cup", "cup"])
+    assert g.order.len() == TRAY_SLOTS
+    g.place_order(["fries"])
+    assert g.number == 42u32 && g.order.len() == TRAY_SLOTS
+}
+
+test "the ice-cream machine needs a spring" {
+    let room = Room.build(0.8)
+    let g = Game.new(true)
+    let out: Vec<Effect> = []
+    g.use_it(room, .Cones, mut out)
+    assert !g.cones_fixed
+    g.place_order(["cone"])
+    g.use_it(room, .Cones, mut out)
+    assert g.cones_fixed
+}
+
+test "running into things for minutes never leaves the room" {
+    let room = Room.build(0.8)
+    let g = Game.new(true)
+    let out: Vec<Effect> = []
+    g.mode = .Walk
+    for i in 0u32..6000u32 {
+        // Another way every half second, at a poor frame rate
+        if i % 5u32 == 0u32 { g.turn(std.f32.sin(i.to_f32() * 1.7) * 2.0, 0.0) }
+        g.tick(room, Input { side: 0.0, ahead: 1.0, run: true }, 0.1, mut out)
+        let eye = g.view.eye
+        assert eye.x > WEST && eye.x < EAST && eye.z > NORTH && eye.z < SOUTH
+    }
+}
+
+test "the slide ends in the pit" {
+    let room = Room.build(0.8)
+    let g = Game.new(true)
+    let out: Vec<Effect> = []
+    g.mode = .Walk
+    g.use_it(room, .Slide, mut out)
+    wait(mut g, room, 3.0)
+    assert g.mode == Mode.Walk
+    assert in_pit(g.view.eye.x, g.view.eye.z)
+}

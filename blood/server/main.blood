@@ -161,6 +161,7 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/cad3d.wasm", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/diner.wasm", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/favicon.svg", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/robots.txt", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/sitemap.xml", ROUTE_STATIC)?
@@ -286,7 +287,10 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         ("/nav.js", "application/javascript; charset=utf-8"),
         ("/js/blood-dom.min.js", "application/javascript; charset=utf-8"),
         ("/js/blood-gpu.min.js", "application/javascript; charset=utf-8"),
+        ("/js/blood-audio.min.js", "application/javascript; charset=utf-8"),
+        ("/js/diner.js", "application/javascript; charset=utf-8"),
         ("/cad3d.wasm", "application/wasm"),
+        ("/diner.wasm", "application/wasm"),
         ("/kiosk.css", "text/css; charset=utf-8"),
         ("/kiosk.svg", "image/svg+xml"),
     ]

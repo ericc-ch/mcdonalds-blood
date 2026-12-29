@@ -9,6 +9,8 @@
   /* As tall as fits, and shaped like the real thing. The rest of the height is for the sign, case and stand. */
   --screen-h: max(430px, 100dvh - 246px);
   --screen-w: min(100vw - 28px, var(--screen-h) * 0.8);
+  position: relative;
+  isolation: isolate;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -164,6 +166,37 @@
 .kiosk-upsell p { margin: 0 0 14px; color: #6b6b6b; }
 .kiosk-upsell__choices { display: flex; flex-direction: column; gap: 8px; }
 .kiosk-upsell .kiosk-btn { width: 100%; }
+
+/* The 3D restaurant (blood/diner). Once it is drawn it takes the place of the room, sign and case above, and its
+   camera stands where this page's screen fits the one of a modelled kiosk. */
+.kiosk [data-diner] { display: none; }
+.kiosk[data-room] [data-diner] { display: inline-block; }
+.kiosk[data-room] .kiosk-jump--look { margin-top: auto; justify-content: center; font-weight: 700; }
+.kiosk[data-room] .kiosk-jump--leave { margin-top: 0; }
+.demo-banner { position: relative; z-index: 2; }
+.diner__view { position: fixed; inset: 0; z-index: -1; width: 100vw; height: 100dvh; opacity: 0; transition: opacity 0.6s; outline: none; cursor: pointer; }
+.kiosk[data-room] .diner__view { opacity: 1; }
+.kiosk__case, .kiosk__sign, .kiosk__stand { transition: opacity 0.6s, background-color 0.6s, border-color 0.6s, box-shadow 0.6s; }
+.kiosk[data-room] .kiosk__case { border-color: transparent; background-color: transparent; box-shadow: none; }
+.kiosk[data-room] :is(.kiosk__sign, .kiosk__stand) { opacity: 0; pointer-events: none; }
+.kiosk[data-away] :is(.kiosk__case, .kiosk__sign, .kiosk__stand) { pointer-events: none; }
+.kiosk[data-away] .kiosk__screen { will-change: transform; }
+.kiosk[data-away] .diner__view { touch-action: none; }
+html:has(.kiosk[data-away]) { overflow: hidden; }
+
+.diner__hud { position: fixed; inset: 0; z-index: 1; pointer-events: none; color: #fff; font-size: 16px; }
+.diner__hud > * { position: absolute; margin: 0; }
+.diner__hud > p { padding: 0.45em 0.8em; border-radius: 6px; background: #1c1a17d9; }
+.diner__goal { left: 16px; top: 72px; max-width: min(44%, 340px); border-left: 5px solid var(--yellow); font-weight: 700; }
+.diner__buttons { right: 16px; top: 72px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 46%; }
+.diner__hud button { pointer-events: auto; }
+.kiosk .diner__button { padding: 0.45em 0.8em; border: 0; border-radius: 6px; background: #1c1a17d9; color: #fff; font-size: 14px; }
+.kiosk .diner__button:hover { background: var(--yellow); color: #1c1a17; }
+.diner__dot { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px !important; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0007; }
+.diner__toast { left: 50%; top: 128px; width: max-content; max-width: min(88%, 540px); transform: translateX(-50%); text-align: center; line-height: 1.35; }
+.kiosk .diner__use { left: 50%; bottom: 76px; display: flex; align-items: center; gap: 0.6em; padding: 0.5em 0.9em; border: 0; border-radius: 6px; background: var(--yellow); color: #1c1a17; font-weight: 700; transform: translateX(-50%); white-space: nowrap; }
+.diner__use kbd { padding: 0.05em 0.45em; border-radius: 4px; background: #1c1a17; color: #fff; font: inherit; font-size: 0.86em; }
+.diner__hud > .diner__keys { left: 50%; bottom: 20px; transform: translateX(-50%); font-size: 13px; white-space: nowrap; }
 
 @media (max-width: 520px) {
   .kiosk { padding-top: 10px; }

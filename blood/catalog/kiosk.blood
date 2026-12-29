@@ -58,6 +58,8 @@ pub fn draw_kiosk_main(site: Site, idx: CatalogIndex, mut v: web.View<web.NoMsg>
     }
     v.div { v =>
         v.class("kiosk")
+        // nav.js puts the 3D restaurant here (blood/diner).
+        v.div { v => v.id("kiosk-room") }
         v.div { v => v.class("kiosk__sign"); v.text("ORDER HERE") }
         v.div { v =>
             v.class("kiosk__case")
@@ -108,6 +110,7 @@ priv fn draw_kiosk_side(site: Site, mut v: web.View<web.NoMsg>) {
             let (id, name, art) = tiles[i]
             draw_kiosk_jump(site, id, name, art, "kiosk-jump", mut v)
         }
+        draw_kiosk_diner_button("look", "Look around", "kiosk-jump kiosk-jump--look", mut v)
         v.a("/") { v => v.class("kiosk-jump kiosk-jump--leave"); v.text("← Back to work") }
     }
 }
@@ -162,7 +165,7 @@ priv fn draw_kiosk_section(site: Site, idx: CatalogIndex, sec: KioskSection, mut
                         v.div { v =>
                             v.class("kiosk-item__buy")
                             v.strong { v => v.text(format_price(s.price_cents)) }
-                            draw_kiosk_add(s.part_number, "Add", "Add ${item.name}", mut v)
+                            draw_kiosk_add(s.part_number, item.art, "Add", "Add ${item.name}", mut v)
                         }
                     }
                 }
@@ -171,11 +174,13 @@ priv fn draw_kiosk_section(site: Site, idx: CatalogIndex, sec: KioskSection, mut
     }
 }
 
-priv fn draw_kiosk_add(part: str, text: str, label: str, mut v: web.View<web.NoMsg>) {
+/// `dish` is what the 3D restaurant puts on the tray for it.
+priv fn draw_kiosk_add(part: str, dish: str, text: str, label: str, mut v: web.View<web.NoMsg>) {
     v.form { v =>
         v.attr("action", "/cart/add")
         v.attr("method", "post")
         v.data("cart-add", "1")
+        v.data("dish", dish)
         v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", part) }
         v.input { v => v.type_attr("hidden"); v.name_attr("qty"); v.attr("value", "1") }
         v.button { v =>
@@ -196,7 +201,18 @@ priv fn draw_kiosk_bar(site: Site, mut v: web.View<web.NoMsg>) {
             v.span { v => v.id("kiosk-cart-count"); v.text("0") }
         }
         v.span { v => v.class("kiosk__bag-label"); v.text("Your order") }
-        v.a("/cart") { v => v.class("kiosk-btn"); v.text("Review & pay") }
+        v.a("/cart") { v => v.class("kiosk-btn kiosk-btn--plain"); v.text("Review & pay") }
+        draw_kiosk_diner_button("eat", "Eat in", "kiosk-btn", mut v)
+    }
+}
+
+/// Leads into the 3D restaurant, see `public/js/diner.js`. Shown once that is there.
+priv fn draw_kiosk_diner_button(what: str, text: str, cls: str, mut v: web.View<web.NoMsg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class(cls)
+        v.data("diner", what)
+        v.text(text)
     }
 }
 
@@ -213,7 +229,7 @@ priv fn draw_kiosk_upsell(site: Site, idx: CatalogIndex, mut v: web.View<web.NoM
             v.p { v => v.text("${s.pack_qty} flat washers, ${format_price(s.price_cents)}") }
             v.div { v =>
                 v.class("kiosk-upsell__choices")
-                draw_kiosk_add(s.part_number, "Yes, washer me up", "Yes, washer me up", mut v)
+                draw_kiosk_add(s.part_number, "washers", "Yes, washer me up", "Yes, washer me up", mut v)
                 v.form { v =>
                     v.attr("method", "dialog")
                     v.button { v => v.type_attr("submit"); v.class("kiosk-btn kiosk-btn--plain"); v.text("No, I like it loose") }

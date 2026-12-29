@@ -129,3 +129,12 @@ export async function addToCart(page: Page, part: string, packs: number) {
   await page.getByRole("button", { name: "Add to Order" }).click();
   await expect(page.getByRole("button", { name: "Added ✓" })).toBeVisible();
 }
+
+/** Without WebGL2 the kiosk stays the drawing that every visitor starts with. */
+export const withoutWebGL = (page: Page) =>
+  page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext as (type: string, options?: object) => RenderingContext | null;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: object) {
+      return type === "webgl2" ? null : getContext.call(this, type, options);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
