@@ -20,7 +20,7 @@
   const isInternal = (a) => {
     if (!a || !a.href || a.target || a.hasAttribute('download')) return false;
     const u = new URL(a.href, location.origin);
-    return u.origin === location.origin && !u.pathname.startsWith('/assets/') && !u.pathname.startsWith('/img/');
+    return u.origin === location.origin && !u.pathname.startsWith('/assets/') && !u.pathname.startsWith('/img/') && !u.pathname.startsWith('/cad/');
   };
 
   const toPartialUrl = (href) => {
@@ -156,11 +156,53 @@
     syncHeader(next);
     closeSuggest();
     setupViewportPrefetch();
+    hydrateWarehouseStock();
     if (preserveRail) {
       const newRail = document.getElementById('facet-rail');
       if (newRail) newRail.scrollTop = railTop;
     }
     return true;
+  };
+
+  const renderWarehouseData = (data) => {
+    if (!data) return;
+    const inp = document.getElementById('wh-zip-input');
+    if (inp && data.zip) inp.value = data.zip;
+    const etaEl = document.getElementById('wh-eta-line');
+    if (etaEl && data.eta) etaEl.textContent = data.eta + ' · ' + data.fulfillment_city;
+    const list = document.getElementById('wh-list');
+    if (!list || !Array.isArray(data.warehouses)) return;
+    const frag = document.createDocumentFragment();
+    for (const w of data.warehouses) {
+      const row = document.createElement('div');
+      row.className = w.is_nearest ? 'wh-row wh-row--nearest' : 'wh-row';
+      const hub = document.createElement('span');
+      hub.className = 'wh-row__hub';
+      hub.textContent = w.is_nearest ? w.city + ' ★' : w.city;
+      const qty = document.createElement('span');
+      qty.className = w.qty > 0 ? 'wh-row__qty' : 'wh-row__qty wh-row__qty--out';
+      qty.textContent = w.qty > 0 ? w.qty + ' pks' : 'Out';
+      row.appendChild(hub);
+      row.appendChild(qty);
+      frag.appendChild(row);
+    }
+    list.replaceChildren(frag);
+  };
+
+  const hydrateWarehouseStock = (zipOverride) => {
+    const box = document.getElementById('pdp-warehouse-box');
+    if (!box) return;
+    const part = box.getAttribute('data-part');
+    if (!part) return;
+    let z = zipOverride || '';
+    if (!z) {
+      try { z = localStorage.getItem('mc_zip') || ''; } catch (_) {}
+    }
+    const qs = z ? '?zip=' + encodeURIComponent(z) : '';
+    fetch('/api/stock/' + encodeURIComponent(part) + qs, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (data) renderWarehouseData(data); })
+      .catch(() => {});
   };
 
   const navigate = async (href, opts = {}) => {
@@ -322,6 +364,16 @@
   document.addEventListener('submit', async (e) => {
     const form = e.target;
     if (!form || form.tagName !== 'FORM') return;
+    if (form.id === 'wh-zip-form') {
+      e.preventDefault();
+      const inp = document.getElementById('wh-zip-input');
+      const z = inp ? inp.value.replace(/\D/g, '').slice(0, 5) : '';
+      if (z.length === 5) {
+        try { localStorage.setItem('mc_zip', z); } catch (_) {}
+        hydrateWarehouseStock(z);
+      }
+      return;
+    }
     if (form.hasAttribute('data-nav-form')) {
       e.preventDefault();
       closeSuggest();
@@ -373,4 +425,5 @@
     refreshSession();
   }
   setupViewportPrefetch();
+  hydrateWarehouseStock();
 })();

@@ -85,6 +85,9 @@ const ROUTE_LOGIN: u32 = 18u32
 const ROUTE_REGISTER: u32 = 19u32
 const ROUTE_LOGOUT: u32 = 20u32
 const ROUTE_ACCOUNT: u32 = 21u32
+const ROUTE_SKU_IMG: u32 = 22u32
+const ROUTE_CAD: u32 = 23u32
+const ROUTE_STOCK: u32 = 24u32
 
 priv fn add_route(mut b: http.RouterBuilder, mut ids: Vec<u32>, method: http.Method, pattern: str, logical_id: u32) fails { http.RouteConflict } {
     let reg_id = ids.len().to_u32()
@@ -123,6 +126,9 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/api/health", ROUTE_HEALTH)?
     add_read_route(mut b, mut ids, "/api/suggest", ROUTE_SUGGEST)?
     add_read_route(mut b, mut ids, "/api/session", ROUTE_SESSION)?
+    add_read_route(mut b, mut ids, "/api/stock/{part}", ROUTE_STOCK)?
+    add_read_route(mut b, mut ids, "/cad/{file}", ROUTE_CAD)?
+    add_read_route(mut b, mut ids, "/img/sku/{file}", ROUTE_SKU_IMG)?
     add_read_route(mut b, mut ids, "/catalog.css", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/favicon.svg", ROUTE_STATIC)?
@@ -620,6 +626,124 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         })
         .with_header("Cache-Control", "public, max-age=15, s-maxage=60")
         .with_header("Server-Timing", "suggest-1m;dur=${format_dur_ms(dur)}")
+    }
+    if route_id == ROUTE_STOCK {
+        let part = extract_param(norm_bytes, spans[0u64])
+        if h.idx.find_part(part) is .Some(sku_i) {
+            let s = h.idx.get_sku(sku_i)
+            let params: Vec<(str, str)> = if ctx.query != "" { http.Form.parse(ctx.query) } else { [] }
+            let raw_zip = form_str(params, "zip")
+            let deltas = load_warehouse_deltas(mut h.db, s.part_number)
+            let est = catalog.build_stock_estimate(s.id, s.part_number, s.in_stock, deltas, raw_zip)
+            let dur = (std.perf.now_ns() - t0) / 1000u64
+            return http.Response.json(200u16, est)
+                .with_header("Cache-Control", "no-store")
+                .with_header("Server-Timing", "stock-bsqlite;dur=${format_dur_ms(dur)}")
+        }
+        return http.Response.text(404u16, "Part not found")
+    }
+    if route_id == ROUTE_SKU_IMG {
+        let file = extract_param(norm_bytes, spans[0u64])
+        let part = if std.text.ends_with(file, ".svg") && file.len() > 4u64 {
+            file[0u64..file.len() - 4u64].clone()
+        } else {
+            file
+        }
+        if h.idx.find_part(part) is .Some(sku_i) {
+            let s = h.idx.get_sku(sku_i)
+            let sub = h.idx.subs[s.sub_idx.to_u64()]
+            let svg = catalog.generate_sku_svg(s, sub)
+            let raw = str_to_vec_u8(svg)
+            let etag = compute_etag(raw)
+            let cc = "public, max-age=31536000, immutable"
+            let dur_us = (std.perf.now_ns() - t0) / 1000u64
+            if ctx.if_none_match != "" && (ctx.if_none_match == "*" || std.text.contains(ctx.if_none_match, etag)) {
+                return http.Response.empty(304u16)
+                    .with_header("ETag", etag)
+                    .with_header("Cache-Control", cc)
+                    .with_header("Vary", "Accept-Encoding")
+                    .with_header("Server-Timing", "sku-svg-304;dur=${format_dur_ms(dur_us)}")
+            }
+            let gz: Vec<u8> = if ctx.accepts_gzip && raw.len() >= 512u64 {
+                let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 3u64)
+                let _ = std.compress.gzip.compress_level_with_scratch_into(raw, 1u8, mut h.gzip_scratch, mut out)
+                out
+            } else {
+                []
+            }
+            let r = serve_precompressed(raw, gz, PrecompressedMeta {
+                content_type: "image/svg+xml; charset=utf-8",
+                cache_control: cc,
+                vary_header: "Accept-Encoding",
+                etag: etag,
+                timing_name: "sku-svg",
+                if_none_match: "",
+                accepts_gzip: ctx.accepts_gzip,
+                dur_us: (std.perf.now_ns() - t0) / 1000u64,
+            }, [])
+            return r.with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+        }
+        return http.Response.text(404u16, "SKU drawing not found")
+    }
+    if route_id == ROUTE_CAD {
+        let file = extract_param(norm_bytes, spans[0u64])
+        let ext = if std.text.ends_with(file, ".stl") && file.len() > 4u64 {
+            "stl"
+        } else if std.text.ends_with(file, ".dxf") && file.len() > 4u64 {
+            "dxf"
+        } else if std.text.ends_with(file, ".svg") && file.len() > 4u64 {
+            "svg"
+        } else {
+            ""
+        }
+        if ext != "" {
+            let part = file[0u64..file.len() - 4u64].clone()
+            if h.idx.find_part(part) is .Some(sku_i) {
+                let s = h.idx.get_sku(sku_i)
+                let sub = h.idx.subs[s.sub_idx.to_u64()]
+                let (payload, mime, dl_name) = if ext == "stl" {
+                    (catalog.generate_sku_stl(s, sub), "model/stl; charset=utf-8", "${s.part_number}.stl")
+                } else if ext == "dxf" {
+                    (catalog.generate_sku_dxf(s, sub), "application/dxf; charset=utf-8", "${s.part_number}.dxf")
+                } else {
+                    (catalog.generate_sku_svg(s, sub), "image/svg+xml; charset=utf-8", "${s.part_number}-drawing.svg")
+                }
+                let raw = str_to_vec_u8(payload)
+                let etag = compute_etag(raw)
+                let cc = "public, max-age=31536000, immutable"
+                let dur_us = (std.perf.now_ns() - t0) / 1000u64
+                if ctx.if_none_match != "" && (ctx.if_none_match == "*" || std.text.contains(ctx.if_none_match, etag)) {
+                    return http.Response.empty(304u16)
+                        .with_header("ETag", etag)
+                        .with_header("Cache-Control", cc)
+                        .with_header("Vary", "Accept-Encoding")
+                        .with_header("Server-Timing", "cad-${ext}-304;dur=${format_dur_ms(dur_us)}")
+                }
+                let gz: Vec<u8> = if ctx.accepts_gzip && raw.len() >= 512u64 {
+                    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 4u64)
+                    let _ = std.compress.gzip.compress_level_with_scratch_into(raw, 1u8, mut h.gzip_scratch, mut out)
+                    out
+                } else {
+                    []
+                }
+                let r = serve_precompressed(raw, gz, PrecompressedMeta {
+                    content_type: mime,
+                    cache_control: cc,
+                    vary_header: "Accept-Encoding",
+                    etag: etag,
+                    timing_name: "cad-${ext}",
+                    if_none_match: "",
+                    accepts_gzip: ctx.accepts_gzip,
+                    dur_us: (std.perf.now_ns() - t0) / 1000u64,
+                }, [])
+                let r2 = r.with_header("Content-Disposition", "attachment; filename=\"${dl_name}\"")
+                if ext == "svg" {
+                    return r2.with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+                }
+                return r2
+            }
+        }
+        return http.Response.text(404u16, "CAD file not found")
     }
 
     // CSRF protection on all state-changing POST endpoints

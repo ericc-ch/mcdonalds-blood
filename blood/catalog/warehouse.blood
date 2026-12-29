@@ -1,0 +1,210 @@
+/// Multi-warehouse regional inventory model & US ZIP-code delivery ETA router (5 hubs: IL, NJ, GA, OH, CA).
+/// Combines deterministic per-SKU baseline stock with real live `bsqlite` order decrements (`inventory_deltas`).
+namespace catalog
+
+pub const NUM_WAREHOUSES: u64 = 5u64
+
+@derive(std.Json)
+pub struct WarehouseStock {
+    pub code: str
+    pub city: str
+    pub zone: str
+    pub qty: u32
+    pub is_nearest: bool
+    pub eta: str
+}
+
+@derive(std.Json)
+pub struct StockEstimateResponse {
+    pub part_number: str
+    pub zip: str
+    pub total_packs: u32
+    pub fulfillment_code: str
+    pub fulfillment_city: str
+    pub headline: str
+    pub eta: str
+    pub warehouses: Vec<WarehouseStock>
+}
+
+pub fn warehouse_code(idx: u64) -> str {
+    if idx == 0u64 { "IL" }
+    else if idx == 1u64 { "NJ" }
+    else if idx == 2u64 { "GA" }
+    else if idx == 3u64 { "OH" }
+    else { "CA" }
+}
+
+pub fn warehouse_city(idx: u64) -> str {
+    if idx == 0u64 { "Elmhurst, IL" }
+    else if idx == 1u64 { "Robbinsville, NJ" }
+    else if idx == 2u64 { "Douglasville, GA" }
+    else if idx == 3u64 { "Aurora, OH" }
+    else { "Santa Fe Springs, CA" }
+}
+
+pub fn warehouse_zone(idx: u64) -> str {
+    if idx == 0u64 { "Midwest" }
+    else if idx == 1u64 { "Northeast" }
+    else if idx == 2u64 { "Southeast" }
+    else if idx == 3u64 { "Great Lakes" }
+    else { "West Coast" }
+}
+
+pub fn warehouse_idx_by_code(code: str) -> u64 {
+    if code == "IL" { 0u64 }
+    else if code == "NJ" { 1u64 }
+    else if code == "GA" { 2u64 }
+    else if code == "OH" { 3u64 }
+    else { 4u64 }
+}
+
+/// Sanitizes a raw ZIP input down to at most 5 ASCII digits; defaults to Elmhurst, IL (`60126`) when empty/short.
+pub fn sanitize_zip(raw_zip: str) -> str {
+    let bs = std.bytes.of_str(raw_zip)
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..bs.len() {
+        let c = bs[i]
+        if c >= 48u8 && c <= 57u8 && out.len() < 5u64 {
+            out.push_byte(c)
+        }
+    }
+    if out.len() < 5u64 {
+        return "60126"
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Maps a 5-digit US ZIP code to its primary regional hub index (0=IL, 1=NJ, 2=GA, 3=OH, 4=CA).
+pub fn primary_hub_for_zip(zip5: str) -> u64 {
+    let prefix3 = std.num.parse_u32(zip5[0u64..3u64]) ?? 601u32
+    if prefix3 <= 269u32 {
+        // Northeast & Mid-Atlantic (000-269) except Western PA (150-168 -> OH)
+        if prefix3 >= 150u32 && prefix3 <= 168u32 { 3u64 } else { 1u64 }
+    } else if prefix3 <= 429u32 {
+        // Southeast (270-429)
+        2u64
+    } else if prefix3 <= 499u32 {
+        // OH / MI / IN Great Lakes (430-499)
+        if prefix3 >= 460u32 && prefix3 <= 479u32 { 0u64 } else { 3u64 }
+    } else if prefix3 <= 699u32 {
+        // Midwest / Central (500-699)
+        0u64
+    } else if prefix3 <= 799u32 {
+        // South Central / TX (700-799 -> GA/IL)
+        2u64
+    } else {
+        // Mountain & West Coast (800-999 -> CA)
+        4u64
+    }
+}
+
+priv fn is_same_day_metro(zip5: str, hub_idx: u64) -> bool {
+    let p2 = std.num.parse_u32(zip5[0u64..2u64]) ?? 0u32
+    if hub_idx == 0u64 { p2 == 60u32 }
+    else if hub_idx == 1u64 { p2 == 7u32 || p2 == 8u32 || p2 == 10u32 || p2 == 11u32 || p2 == 19u32 }
+    else if hub_idx == 2u64 { p2 == 30u32 || p2 == 31u32 }
+    else if hub_idx == 3u64 { p2 == 44u32 || p2 == 45u32 }
+    else { p2 == 90u32 || p2 == 91u32 || p2 == 92u32 }
+}
+
+/// Deterministic baseline pack inventory at hub `wh_idx` for a given SKU ID (0 if SKU is out-of-stock).
+pub fn baseline_warehouse_qty(sku_id: u32, in_stock: bool, wh_idx: u64) -> u32 {
+    if !in_stock {
+        return 0u32
+    }
+    let h = (sku_id.to_u64() * 2654435761u64 + (wh_idx + 1u64) * 1597334677u64) >> 16u64
+    let bucket = h % 19u64
+    if bucket == 0u64 {
+        // ~5% chance a single regional hub is temporarily out (so fallback routing is realistically exercised!)
+        0u32
+    } else if bucket <= 4u64 {
+        (6u64 + (h % 18u64)).to_u32()
+    } else if bucket <= 13u64 {
+        (25u64 + (h % 95u64)).to_u32()
+    } else {
+        (120u64 + (h % 280u64)).to_u32()
+    }
+}
+
+priv fn eta_for_hub(zip5: str, primary_hub: u64, hub_idx: u64, qty: u32) -> str {
+    if qty == 0u32 {
+        return "Out at hub"
+    }
+    if hub_idx == primary_hub {
+        if is_same_day_metro(zip5, hub_idx) {
+            "Same-Day Courier or Next-Day 10:30 AM"
+        } else {
+            "Ships today — arrives tomorrow (1 day)"
+        }
+    } else {
+        "Ships today — arrives in 2 business days"
+    }
+}
+
+/// Builds a live 5-warehouse availability & ZIP delivery estimate from baseline stock + live bsqlite decrements.
+pub fn build_stock_estimate(
+    sku_id: u32,
+    part_number: str,
+    in_stock: bool,
+    deltas: [i64],
+    raw_zip: str,
+) -> StockEstimateResponse {
+    let zip5 = sanitize_zip(raw_zip)
+    let primary = primary_hub_for_zip(zip5)
+
+    let qtys: Vec<u32> = Vec.with_capacity<u32>(NUM_WAREHOUSES)
+    let total_packs: u32 = 0u32
+    for i in 0u64..NUM_WAREHOUSES {
+        let base = baseline_warehouse_qty(sku_id, in_stock, i).to_i64()
+        let delta = if i < deltas.len() { deltas[i] } else { 0i64 }
+        let rem = base - delta
+        let q = if rem > 0i64 { rem.to_u32() } else { 0u32 }
+        qtys.push(q)
+        total_packs = total_packs + q
+    }
+
+    // Pick primary hub if in stock, else fallback to first hub with stock > 0
+    let chosen = primary
+    if qtys[primary] == 0u32 {
+        for i in 0u64..NUM_WAREHOUSES {
+            if qtys[i] > 0u32 {
+                chosen = i
+                break
+            }
+        }
+    }
+
+    let list: Vec<WarehouseStock> = Vec.with_capacity<WarehouseStock>(NUM_WAREHOUSES)
+    for i in 0u64..NUM_WAREHOUSES {
+        list.push(WarehouseStock {
+            code: warehouse_code(i),
+            city: warehouse_city(i),
+            zone: warehouse_zone(i),
+            qty: qtys[i],
+            is_nearest: i == chosen && total_packs > 0u32,
+            eta: eta_for_hub(zip5, primary, i, qtys[i]),
+        })
+    }
+
+    let headline = if total_packs > 0u32 {
+        "In Stock (${total_packs} packs across US hubs) — Ships today from ${warehouse_city(chosen)}"
+    } else {
+        "Temporarily Backordered — Ships in 2–3 business days"
+    }
+    let eta = if total_packs > 0u32 {
+        eta_for_hub(zip5, primary, chosen, qtys[chosen])
+    } else {
+        "Estimated dispatch in 2–3 business days"
+    }
+
+    StockEstimateResponse {
+        part_number: part_number.clone(),
+        zip: zip5,
+        total_packs: total_packs,
+        fulfillment_code: warehouse_code(chosen),
+        fulfillment_city: warehouse_city(chosen),
+        headline: headline,
+        eta: eta,
+        warehouses: list,
+    }
+}

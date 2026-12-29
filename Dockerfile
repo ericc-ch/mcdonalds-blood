@@ -14,7 +14,7 @@ ENV BLOOD_CC=clang
 ENV BLOOD_CPU=generic
 
 WORKDIR /src
-COPY package.blood ./
+COPY workspace.blood ./
 COPY blood ./blood
 COPY vendor ./vendor
 COPY public ./public

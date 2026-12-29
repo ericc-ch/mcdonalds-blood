@@ -50,6 +50,8 @@ priv fn setup_and_load(mut db: bsqlite.Database) -> catalog.CatalogIndex needs {
 
     let _ = db.exec("CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL);")?
 
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS inventory_deltas (part_number TEXT NOT NULL, warehouse_code TEXT NOT NULL, sold_qty INTEGER NOT NULL, PRIMARY KEY (part_number, warehouse_code));")?
+
     let cats = catalog.build_categories()
     let subs = catalog.build_subcategories()
     let dicts = catalog.build_catalog_dicts()
@@ -282,6 +284,51 @@ pub fn query_sub_page_sql(mut db: bsqlite.Database, sub_idx: u16, sort_mode: str
         if id_v > 0u32 { out.push(id_v - 1u32) }
     }
     (total, out)
+}
+
+/// Loads live sold pack decrements per regional hub `[IL, NJ, GA, OH, CA]` from `bsqlite`.
+pub fn load_warehouse_deltas(mut db: bsqlite.Database, part_number: str) -> Vec<i64> needs { std.sys.Fs, std.sys.Stdio } {
+    let deltas: Vec<i64> = [0i64, 0i64, 0i64, 0i64, 0i64]
+    let rs = try {
+        db.query_params(
+            "SELECT warehouse_code, sold_qty FROM inventory_deltas WHERE part_number = ?;",
+            [bsqlite.OwnedVal.text(part_number)],
+        )?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (load_warehouse_deltas): ${bsqlite.error_text(e)}")
+            return deltas
+        }
+    }
+    for i in 0u64..rs.len() {
+        let code = rs.rows[i].vals[0u64].as_str() ?? ""
+        let sold = rs.rows[i].vals[1u64].as_i64() ?? 0i64
+        let idx = catalog.warehouse_idx_by_code(code)
+        if idx < deltas.len() {
+            deltas[idx] = sold
+        }
+    }
+    deltas
+}
+
+priv fn extract_zip_from_address(addr: str) -> str {
+    let bs = std.bytes.of_str(addr)
+    let run: u64 = 0u64
+    let start: u64 = 0u64
+    let found = "60126"
+    for i in 0u64..bs.len() {
+        let c = bs[i]
+        if c >= 48u8 && c <= 57u8 {
+            if run == 0u64 { start = i }
+            run = run + 1u64
+            if run == 5u64 {
+                found = std.text.from_utf8_lossy(bs[start..i + 1u64])
+            }
+        } else {
+            run = 0u64
+        }
+    }
+    found
 }
 
 // ---------------------------------------------------------------------------
@@ -758,6 +805,30 @@ pub fn create_order(
             }
 
             let _ = tx.exec_params("DELETE FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(sid)])?
+
+            // Atomically decrement live regional warehouse inventory in bsqlite for each ordered line
+            let ship_zip = extract_zip_from_address(input.address)
+            let primary_hub = catalog.primary_hub_for_zip(ship_zip)
+            for i in 0u64..lines.len() {
+                let ln = lines[i]
+                let hub_code = catalog.warehouse_code(primary_hub)
+                let ex_inv = tx.query_params(
+                    "SELECT sold_qty FROM inventory_deltas WHERE part_number = ? AND warehouse_code = ?;",
+                    [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code)],
+                )?
+                if ex_inv.len() > 0u64 {
+                    let prev_sold = ex_inv.rows[0u64].vals[0u64].as_i64() ?? 0i64
+                    let _ = tx.exec_params(
+                        "UPDATE inventory_deltas SET sold_qty = ? WHERE part_number = ? AND warehouse_code = ?;",
+                        [bsqlite.OwnedVal.Int(prev_sold + ln.qty.to_i64()), bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code)],
+                    )?
+                } else {
+                    let _ = tx.exec_params(
+                        "INSERT INTO inventory_deltas (part_number, warehouse_code, sold_qty) VALUES (?, ?, ?);",
+                        [bsqlite.OwnedVal.text(ln.part_number), bsqlite.OwnedVal.text(hub_code), bsqlite.OwnedVal.Int(ln.qty.to_i64())],
+                    )?
+                }
+            }
 
             catalog.OrderRecord {
                 order_code: code,

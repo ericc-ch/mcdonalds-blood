@@ -103,18 +103,42 @@ pub fn draw_tech_icon(kind: str, cls: str, mut v: web.View<web.NoMsg>) {
     }
 }
 
-/// Large dimensioned CAD engineering drawing for Product Detail Pages (/p/{part}).
+/// Large unique per-SKU parametric CAD engineering drawing + downloadable 3D STL / 2D DXF / 2D SVG files.
 pub fn draw_cad_schematic(s: Sku, sub: Subcategory, mut v: web.View<web.NoMsg>) {
     v.div { v =>
         v.class("cad-box")
         v.div { v =>
             v.class("cad-box__bar")
-            v.span { v => v.class("cad-box__tag"); v.text("2D Technical Drawing · ${s.part_number}") }
-            v.span { v => v.class("cad-box__sys"); v.text("${s.system} · Scale NTS") }
+            v.span { v => v.class("cad-box__tag"); v.text("Parametric Engineering Drawing · ${s.part_number}") }
+            v.span { v => v.class("cad-box__sys"); v.text("${s.system} · Unique Per-SKU Render") }
         }
         v.div { v =>
             v.class("cad-box__canvas")
-            draw_tech_icon(sub.drawing_kind, "cad-box__svg", mut v)
+            v.img("/img/sku/${s.part_number}.svg", "${s.part_number} ${s.title} parametric engineering drawing") { v =>
+                v.class("cad-box__img")
+                v.attr("width", "480")
+                v.attr("height", "300")
+                v.attr("decoding", "async")
+            }
+        }
+        v.div { v =>
+            v.class("cad-downloads")
+            v.span { v => v.class("cad-downloads__label"); v.text("Download Parametric CAD:") }
+            v.a("/cad/${s.part_number}.stl") { v =>
+                v.class("cad-dl-btn")
+                v.attr("download", "${s.part_number}.stl")
+                v.text("3D Model (.STL)")
+            }
+            v.a("/cad/${s.part_number}.dxf") { v =>
+                v.class("cad-dl-btn")
+                v.attr("download", "${s.part_number}.dxf")
+                v.text("2D CAD (.DXF)")
+            }
+            v.a("/cad/${s.part_number}.svg") { v =>
+                v.class("cad-dl-btn")
+                v.attr("download", "${s.part_number}-drawing.svg")
+                v.text("2D Blueprint (.SVG)")
+            }
         }
         v.div { v =>
             v.class("cad-box__dims")

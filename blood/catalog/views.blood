@@ -871,7 +871,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                         v.span { v => v.text("${s.system} Standard") }
                         if s.cad_available {
                             v.span { v => v.aria_hidden(); v.text("·") }
-                            v.span { v => v.text("STEP / 2D PDF CAD Ready") }
+                            v.span { v => v.text("3D STL / 2D DXF CAD Ready") }
                         }
                     }
                 }
@@ -894,7 +894,7 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                             draw_kv_row(sub.spec_b_label, s.spec_b, false, mut v)
                             draw_kv_row("Package Quantity", "${s.pack_qty} per pack", true, mut v)
                             draw_kv_row("RoHS Compliance", "RoHS 3 (2015/863/EU) Compliant", false, mut v)
-                            draw_kv_row("CAD Drawings", if s.cad_available { "3D STEP, IGES, SolidWorks, 2D PDF" } else { "2D Dimension Sheet" }, false, mut v)
+                            draw_kv_row("Parametric CAD Files", "3D STL, 2D AutoCAD DXF, 2D Dimensioned SVG", false, mut v)
                         }
                     }
                 }
@@ -963,6 +963,63 @@ pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<
                             v.tr { v =>
                                 v.td { v => v.text("10+ packs (-15%)") }
                                 v.td { v => v.class("num-col mono-cell"); v.text(format_price(tier10)) }
+                            }
+                        }
+                    }
+                }
+
+                // 5-Warehouse Live Regional Inventory & ZIP Delivery Estimator (hydrated live from /api/stock/{part})
+                let init_est = build_stock_estimate(s.id, s.part_number, s.in_stock, [0i64, 0i64, 0i64, 0i64, 0i64], "60126")
+                v.div { v =>
+                    v.id("pdp-warehouse-box")
+                    v.class("wh-box")
+                    v.data("part", s.part_number)
+                    v.div { v =>
+                        v.class("wh-box__head")
+                        v.h3 { v => v.class("volume-box__title"); v.text("5-Hub Inventory & ZIP ETA") }
+                        v.form { v =>
+                            v.class("wh-zip-form")
+                            v.id("wh-zip-form")
+                            v.attr("action", "/p/${s.part_number}")
+                            v.attr("method", "get")
+                            v.input { v =>
+                                v.id("wh-zip-input")
+                                v.type_attr("text")
+                                v.name_attr("zip")
+                                v.attr("value", init_est.zip)
+                                v.attr("maxlength", "5")
+                                v.attr("inputmode", "numeric")
+                                v.attr("aria-label", "Destination US ZIP code")
+                                v.attr("placeholder", "ZIP")
+                                v.class("wh-zip-input")
+                            }
+                            v.button { v =>
+                                v.type_attr("submit")
+                                v.class("wh-zip-btn")
+                                v.text("Check")
+                            }
+                        }
+                    }
+                    v.p { v =>
+                        v.id("wh-eta-line")
+                        v.class("wh-eta-line")
+                        v.text(init_est.eta)
+                    }
+                    v.div { v =>
+                        v.id("wh-list")
+                        v.class("wh-list")
+                        for wi in 0u64..init_est.warehouses.len() {
+                            let wh = init_est.warehouses[wi]
+                            v.div { v =>
+                                v.class(if wh.is_nearest { "wh-row wh-row--nearest" } else { "wh-row" })
+                                v.span { v =>
+                                    v.class("wh-row__hub")
+                                    v.text(if wh.is_nearest { "${wh.city} ★" } else { wh.city })
+                                }
+                                v.span { v =>
+                                    v.class(if wh.qty > 0u32 { "wh-row__qty" } else { "wh-row__qty wh-row__qty--out" })
+                                    v.text(if wh.qty > 0u32 { "${wh.qty} pks" } else { "Out" })
+                                }
                             }
                         }
                     }
