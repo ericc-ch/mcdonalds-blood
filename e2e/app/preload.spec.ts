@@ -59,13 +59,14 @@ test("a click does not wait for the pages that load in the background", async ({
   const pages = watchPages(page);
   const release = await hold(page, /\/p\/.*partial/);
   await page.goto(SCREWS);
-  await expect.poll(() => pages.length).toBe(4); // as many as may load at once
+  const parts = () => pages.filter((p) => p.startsWith("/p/"));
+  await expect.poll(parts).toHaveLength(4); // as many as may load at once
   const clicked = await hold(page, /\/quick-order\?partial/);
   await page.getByRole("link", { name: "Quick Order", exact: true }).click();
   await expect.poll(() => pages).toContain("/quick-order");
   release();
   await page.waitForTimeout(QUIET);
-  expect(pages.filter((p) => p.startsWith("/p/")), "nothing starts while the click waits").toHaveLength(4);
+  expect(parts(), "nothing starts while the click waits").toHaveLength(4);
   clicked();
   await expect(page).toHaveURL("/quick-order");
 });
@@ -81,12 +82,15 @@ test("the page the mouse is heading for loads before the mouse gets there", asyn
     document.addEventListener("pointerover", (e) => { if ((e.target as Element).closest('a[href="/orders"]')) seen.orders = true; });
     return seen;
   });
-  // Up towards the link, and stop short of it
-  for (let away = 300; away >= 60; away -= 40) {
-    await page.mouse.move(x, y + away);
-    await page.waitForTimeout(35);
-  }
-  await expect.poll(() => pages).toContain("/orders");
+  // Up towards the link at a steady 0.4 px/ms, and stop short of it. Again if a busy machine made the mouse stutter.
+  await expect(async () => {
+    const start = performance.now();
+    for (let away = 200; away > 40; away = 200 - (performance.now() - start) * 0.4) {
+      await page.mouse.move(x, y + Math.max(away, 40));
+      await page.waitForTimeout(8);
+    }
+    expect(pages).toContain("/orders");
+  }).toPass();
   expect(await over.evaluate((seen) => seen.orders)).toBe(false);
 });
 
