@@ -509,7 +509,7 @@
     host.setAttribute('data-bw-src', versioned('/diner.wasm'));
     host.setAttribute('data-bw-mode', 'mount');
     host.setAttribute('data-bw-on', 'load');
-    host.setAttribute('data-bw-state', versioned('/kiosk.svg'));
+    host.setAttribute('data-bw-state', versioned(''));
     slot.append(host);
   };
 

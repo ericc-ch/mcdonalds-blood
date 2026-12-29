@@ -4,7 +4,7 @@
 /// Mouse, touch and audio-unlocking need browser calls that blood-web has no commands for. They are in
 /// `public/js/diner.js`, a hook on the canvas, which also gives the canvas its depth buffer.
 ///
-/// Initial state (`data-bw-state`): address of `kiosk.svg`.
+/// Initial state (`data-bw-state`): what comes after the address of a file, `?v=` and the version of the site.
 namespace diner
 
 const CANVAS: str = "#diner-view"
@@ -19,12 +19,18 @@ const REQ_CALM: u32 = 5u32
 const REQ_KEY_DOWN: u32 = 6u32
 const REQ_KEY_UP: u32 = 7u32
 const REQ_SCROLL: u32 = 8u32
+const REQ_MODELS: u32 = 9u32
 
+/// For what `mesh.blood` builds, and for what `models.blood` reads.
 const PROGRAM: u32 = 1u32
+const BEND_PROGRAM: u32 = 2u32
 const VERTICES: u32 = 1u32
+const BEND_VERTICES: u32 = 2u32
 const TEX_SIGNS: u32 = 1u32
 const TEX_LIGHT: u32 = 2u32
 const TEX_BOARD: u32 = 3u32
+/// Where diner.js puts the photos of the models.
+const PHOTO_UNIT: i32 = 3
 
 const LIGHT_ROWS_PER_FRAME: u64 = 26u64
 /// The first frames of the trial compile and upload, and are not counted.
@@ -65,8 +71,11 @@ struct Trip {
 }
 
 struct State {
-    art_url: str
+    version: str
     art: str
+    models: Option<Models>
+    /// Whether diner.js has the photos ready.
+    photos: bool
     load: Load
     atlas: Vec<u8>
     light: Vec<u8>
@@ -96,7 +105,7 @@ struct State {
 
 priv fn State.new(init: str) -> State {
     State {
-        art_url: init.clone(), art: "", load: .Waiting, atlas: [], light: [], room: .None, fresh: true,
+        version: init.clone(), art: "", models: .None, photos: false, load: .Waiting, atlas: [], light: [], room: .None, fresh: true,
         game: Game.new(false), trip: .None,
         size: web.ResizeEvent { width: 0.0, height: 0.0, dpr: 1.0 },
         screen: web.Rect { left: 0.0, top: 0.0, width: 0.0, height: 0.0, dpr: 1.0 },
@@ -109,7 +118,8 @@ priv fn init(mut s: State, mut cmds: web.Cmds<Msg>) {
     let _ = s
     cmds.match_media(REQ_CALM, "(prefers-reduced-motion: reduce)")
     cmds.observe_resize(REQ_SIZE, CANVAS)
-    cmds.fetch_get(REQ_ART, s.art_url)
+    cmds.fetch_get(REQ_ART, "/kiosk.svg${s.version}")
+    cmds.fetch_get(REQ_MODELS, "/diner-models.txt${s.version}")
     cmds.subscribe(REQ_KEY_DOWN, "keydown")
     cmds.subscribe(REQ_KEY_UP, "keyup")
     cmds.subscribe(0u32, "blur")
@@ -230,7 +240,7 @@ priv fn rebuild(mut s: State) {
 priv fn load_step(mut s: State, frame_ms: f64) -> bool fails { svg.Error } {
     match s.load {
         .Waiting => {
-            if s.art == "" || s.screen.height < 1.0 { return true }
+            if s.art == "" || s.models is .None || !s.photos || s.screen.height < 1.0 { return true }
             rebuild(mut s)
             s.atlas = std.Vec.filled(ATLAS_W * ATLAS_H * 4u64, 0u8)
             s.load = .Signs(0u64)
@@ -373,6 +383,7 @@ priv fn on_hook(mut s: State, event: str, data: str, mut cmds: web.Cmds<Msg>) {
         }
         "locked" => s.locked = data == "1",
         "touch" => s.touch = true,
+        "photos" => if data == "1" { s.photos = true } else { s.load = .Off },
         "tap" => {
             if s.game.mode is .Kiosk(k) {
                 start_sound(mut s, mut cmds)
@@ -421,10 +432,12 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
                 rebuild(mut s)
             }
         }
-        .FetchOk(_, reply) => {
+        .FetchOk(req, reply) => if req == REQ_MODELS {
+            s.models = .Some(Models.read(reply.body))
+        } else {
             s.art = pictures_of(reply.body)
             if s.art == "" { s.load = .Off }
-        }
+        },
         .FetchErr(_, _) => s.load = .Off,
         .WindowKey(req, key) => on_key(mut s, req == REQ_KEY_DOWN, key, mut cmds),
         .WindowBlur => s.keys.clear(),
@@ -493,11 +506,46 @@ priv fn draw_still(mut g: web.GpuBuf, r: Range) {
 
 priv fn draw_range(mut g: web.GpuBuf, r: Range) { g.draw_arrays(web.GPU_TRIANGLES, r.first, r.count) }
 
+/// The first of the four who sit and eat, in `Game.people`.
+const FIRST_DINER: u64 = 4u64
+/// Where in a hand a cup is.
+const IN_HAND: Joint = Joint { turn: math.Quat.IDENTITY, at: vec3(0.09, 0.0, 0.0) }
+
+/// A ready-made model with its bones where they are now.
+struct Bent {
+    part: Range
+    mat: f32
+    bones: Vec<f32>
+}
+
+priv fn parked_cars(models: Models) -> Vec<Bent> {
+    let out: Vec<Bent> = []
+    for i in 0u64..PARKED.len() {
+        let (x, z, yaw) = PARKED[i]
+        let bones: Vec<f32> = []
+        Joint { turn: math.Quat.from_rotation_y(yaw), at: vec3(x, -0.03, z) }.push_to(mut bones)
+        out.push(Bent { part: models.cars[i], mat: PHOTO_GLOSS, bones: move bones })
+    }
+    out
+}
+
+priv fn draw_bent(mut g: web.GpuBuf, all: Vec<Bent>) {
+    for i in 0u64..all.len() {
+        g.uniform_1f("u_mat", all[i].mat)
+        g.uniform_4fv("u_bones", all[i].bones)
+        draw_range(mut g, all[i].part)
+    }
+}
+
 /// Everything that is not nailed down.
-priv fn moving_parts(game: Game, room: Room) -> Vec<Draw> {
+priv fn moving_parts(game: Game, room: Room, models: Models, people: Vec<Vec<Joint>>) -> Vec<Draw> {
     let out: Vec<Draw> = []
-    for i in 0u64..game.people.len() { room.body.pose(game.people[i].pose, game.people[i].looks, mut out) }
     let white = math.Vec3.ONE
+    for i in 0u64..people.len() {
+        if game.people[i].role != Role.Cashier && game.people[i].role != Role.Cook { continue }
+        let head = Joint { turn: models.turned(i, people[i], HEAD), at: people[i][HEAD].at }
+        out.push(Draw { part: room.cap, at: head.transform(), tint: vec3(0.62, 0.08, 0.07) })
+    }
     // Swings into the closet
     out.push(Draw {
         part: room.door,
@@ -505,10 +553,21 @@ priv fn moving_parts(game: Game, room: Room) -> Vec<Draw> {
         tint: white,
     })
     // Other people's dinner
-    let served: [(f32, f32, u64, u64); 4] = [(-7.85, -0.9, 0u64, 3u64), (-7.85, 1.05, 2u64, 8u64), (-4.6, 1.2, 1u64, 7u64), (2.8, 3.6, 9u64, 4u64)]
+    let served: [(f32, f32, u64, u64); 4] = [(-7.85, -0.9, 0u64, 3u64), (-7.85, 1.05, 2u64, 4u64), (-4.6, 1.2, 7u64, 3u64), (2.8, 3.6, 9u64, 3u64)]
     for i in 0u64..4u64 {
-        let (x, z, a, b) = served[i]
-        push_tray(room, math.Transform.from_translation(vec3(x, 0.76, z)), [a, b], false, mut out)
+        let (x, z, food, drink) = served[i]
+        let tray = math.Transform.from_translation(vec3(x, 0.76, z))
+        let who = i + FIRST_DINER
+        let p = game.people[who].pose
+        if p.sip < 0.1 {
+            push_tray(room, tray, [food, drink], false, mut out)
+        } else {
+            push_tray(room, tray, [food], false, mut out)
+            let hand = people[who][RIGHT_HAND]
+            let turn = math.Quat.from_rotation_y(p.yaw).mul(math.Quat.from_rotation_x(p.sip * 0.7))
+            let cup = Joint { turn, at: hand.mul(IN_HAND).at }.mul(Joint { turn: math.Quat.IDENTITY, at: vec3(0.0, -0.07, 0.0) })
+            out.push(Draw { part: room.dishes[drink], at: cup.transform(), tint: white })
+        }
     }
     match game.mode {
         .Sit(i) => if game.step == Step.Eating || game.step == Step.Tidy {
@@ -528,7 +587,7 @@ priv fn moving_parts(game: Game, room: Room) -> Vec<Draw> {
             for k in 0u32..2u32 {
                 let side = if k == 0u32 { -1.0 } else { 1.0 }
                 let arm = hold.mul(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(1.25), vec3(side * 0.235, -0.09, 0.3)))
-                out.push(Draw { part: room.body.forearm, at: arm, tint: vec3(0.85, 0.66, 0.5) })
+                out.push(Draw { part: room.forearm, at: arm, tint: vec3(0.85, 0.66, 0.5) })
             }
         },
     }
@@ -550,12 +609,15 @@ priv fn push_tray(room: Room, at: math.Transform, dishes: [u64], receipt: bool, 
 priv fn render(mut s: State) -> Vec<u8> fails { svg.Error } {
     let g = web.GpuBuf.new()
     let .Some(room) = s.room else { return g.to_vec() }
+    let .Some(models) = s.models else { return g.to_vec() }
     let game = s.game
     g.resize(s.size.width.to_f32(), s.size.height.to_f32(), std.f64.min(s.size.dpr, s.sharpness).to_f32())
     let serving: Option<u32> = if game.step == Step.Browse || game.step == Step.Cooking { .None } else { .Some(game.number) }
     if s.fresh {
         g.create_program(PROGRAM, VERT_GLSL, FRAG_GLSL)
+        g.create_program(BEND_PROGRAM, BEND_GLSL, FRAG_GLSL)
         g.create_buffer(VERTICES, room.mesh.data.view_of(), false)
+        g.create_buffer(BEND_VERTICES, models.vertices.view_of(), false)
         g.create_texture_rgba(TEX_SIGNS, ATLAS_W.to_u32(), ATLAS_H.to_u32(), s.atlas, true, false)
         g.create_texture_rgba(TEX_LIGHT, LIGHT_W.to_u32(), LIGHT_H.to_u32(), s.light, true, false)
     }
@@ -570,38 +632,70 @@ priv fn render(mut s: State) -> Vec<u8> fails { svg.Error } {
     let aspect = (s.size.width / std.f64.max(s.size.height, 1.0)).to_f32()
     let view_proj = math.Mat4.perspective_rh_no(fov(s), aspect, 0.05, 180.0)
         .mul(math.Mat4.look_to_rh(view.eye, look(view.yaw, view.pitch), math.Vec3.Y))
-    g.clear_color(0.7, 0.8, 0.9, 1.0)
-    g.use_program(PROGRAM)
-    g.uniform_mat4("u_view_proj", columns(view_proj))
-    g.uniform_3f("u_eye", view.eye.x, view.eye.y, view.eye.z)
-    g.bind_texture(0u32, TEX_SIGNS, "u_signs")
-    g.bind_texture(1u32, TEX_LIGHT, "u_light")
-    g.bind_attrib(VERTICES, 0u32, 3u32, VERTEX_BYTES, 0u32)
-    g.bind_attrib(VERTICES, 1u32, 3u32, VERTEX_BYTES, 12u32)
-    g.bind_attrib(VERTICES, 2u32, 3u32, VERTEX_BYTES, 24u32)
-    g.bind_attrib(VERTICES, 3u32, 3u32, VERTEX_BYTES, 36u32)
-    g.set_blend(web.GPU_BLEND_NONE)
-    g.uniform_1f("u_glass", 0.0)
-
+    let bones: Vec<Vec<Joint>> = []
+    let people: Vec<Bent> = []
     for i in 0u64..game.people.len() {
-        let p = game.people[i].pose
-        g.uniform_3f("u_feet[${i}]", p.at.x, p.at.z, if p.sitting { 0.16 } else { 0.07 })
+        bones.push(models.bones(i, game.people[i].pose))
+        people.push(Bent { part: models.people[i], mat: PHOTO, bones: models.bend(i, bones[i]) })
     }
-    let parts = moving_parts(game, room)
+    let parts = moving_parts(game, room, models, bones)
     let machine = if game.cones_fixed { room.fixed } else { room.broken }
+
+    g.clear_color(0.7, 0.8, 0.9, 1.0)
+    let programs: [u32; 2] = [BEND_PROGRAM, PROGRAM]
+    for i in 0u64..2u64 {
+        g.use_program(programs[i])
+        g.uniform_mat4("u_view_proj", columns(view_proj))
+        g.uniform_3f("u_eye", view.eye.x, view.eye.y, view.eye.z)
+        g.bind_texture(0u32, TEX_SIGNS, "u_signs")
+        g.bind_texture(1u32, TEX_LIGHT, "u_light")
+        g.uniform_1i("u_photos", PHOTO_UNIT)
+        for k in 0u64..game.people.len() {
+            let p = game.people[k].pose
+            g.uniform_3f("u_feet[${k}]", p.at.x, p.at.z, if p.sitting { 0.16 } else { 0.07 })
+        }
+    }
+    g.set_blend(web.GPU_BLEND_NONE)
     // The room upside down, then the floor, half see-through, over it.
-    g.uniform_1f("u_flip", -1.0)
+    use_bent(mut g, -1.0)
+    draw_bent(mut g, people)
+    use_built(mut g, -1.0)
     draw_inside(mut g, room, machine, parts)
     g.uniform_1f("u_flip", 1.0)
     g.set_blend(web.GPU_BLEND_ALPHA)
     draw_still(mut g, room.floor)
     g.set_blend(web.GPU_BLEND_NONE)
+    use_bent(mut g, 1.0)
+    draw_bent(mut g, people)
+    draw_bent(mut g, parked_cars(models))
+    use_built(mut g, 1.0)
     draw_inside(mut g, room, machine, parts)
     draw_still(mut g, room.outside)
     g.set_blend(web.GPU_BLEND_ALPHA)
     g.uniform_1f("u_glass", 1.0)
     draw_still(mut g, room.glass)
     g.to_vec()
+}
+
+/// What follows is from `models.blood`. `flip` is -1 for the reflection in the floor.
+priv fn use_bent(mut g: web.GpuBuf, flip: f32) {
+    g.use_program(BEND_PROGRAM)
+    g.uniform_1f("u_flip", flip)
+    g.bind_attrib(BEND_VERTICES, 0u32, 3u32, BEND_VERTEX_BYTES, 0u32)
+    g.bind_attrib(BEND_VERTICES, 1u32, 3u32, BEND_VERTEX_BYTES, 12u32)
+    g.bind_attrib(BEND_VERTICES, 2u32, 2u32, BEND_VERTEX_BYTES, 24u32)
+    g.bind_attrib(BEND_VERTICES, 3u32, 3u32, BEND_VERTEX_BYTES, 32u32)
+}
+
+/// What follows is from `mesh.blood`.
+priv fn use_built(mut g: web.GpuBuf, flip: f32) {
+    g.use_program(PROGRAM)
+    g.uniform_1f("u_flip", flip)
+    g.uniform_1f("u_glass", 0.0)
+    g.bind_attrib(VERTICES, 0u32, 3u32, VERTEX_BYTES, 0u32)
+    g.bind_attrib(VERTICES, 1u32, 3u32, VERTEX_BYTES, 12u32)
+    g.bind_attrib(VERTICES, 2u32, 3u32, VERTEX_BYTES, 24u32)
+    g.bind_attrib(VERTICES, 3u32, 3u32, VERTEX_BYTES, 36u32)
 }
 
 priv fn draw_inside(mut g: web.GpuBuf, room: Room, machine: Range, parts: Vec<Draw>) {
@@ -645,7 +739,7 @@ priv fn hud_art(s: State, name: str, mut v: web.View<Msg>) {
     v.svg_el("svg") { v =>
         v.class("diner__art")
         v.aria_hidden()
-        v.svg_use { v => v.attr("href", "${s.art_url}#${name}") }
+        v.svg_use { v => v.attr("href", "/kiosk.svg${s.version}#${name}") }
     }
 }
 
@@ -698,6 +792,7 @@ priv fn draw(s: State, mut v: web.View<Msg>) {
             v.attr("role", "application")
             v.attr("tabindex", "-1")
             v.aria_label("The restaurant around the kiosk, in 3D")
+            v.data("photos", "/img/diner-models.webp${s.version}")
             v.hook("diner")
         }
         if at_kiosk(s) {

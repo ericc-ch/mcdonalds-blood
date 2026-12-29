@@ -30,6 +30,38 @@ void main() {
 }
 """
 
+/// For the ready-made models: bends them with their bones. `Joint.push_to` fills `u_bones`.
+const BEND_GLSL: str = """
+#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec3 a_bones; // two bones, and the share of the first
+uniform mat4 u_view_proj;
+uniform vec4 u_bones[44]; // for each bone a rotation, then a place
+uniform float u_mat;
+uniform float u_flip;
+out vec3 v_pos;
+out vec3 v_normal;
+out vec3 v_color;
+out vec2 v_uv;
+flat out float v_mat;
+out vec3 v_at;
+out vec3 v_side;
+vec3 turned(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() {
+  int a = int(a_bones.x) * 2, b = int(a_bones.y) * 2;
+  v_pos = mix(turned(u_bones[b], a_pos) + u_bones[b + 1].xyz, turned(u_bones[a], a_pos) + u_bones[a + 1].xyz, a_bones.z);
+  v_normal = mix(turned(u_bones[b], a_normal), turned(u_bones[a], a_normal), a_bones.z);
+  v_color = vec3(1.0);
+  v_uv = a_uv;
+  v_mat = u_mat;
+  v_at = a_pos;
+  v_side = a_normal;
+  gl_Position = u_view_proj * vec4(v_pos.x, v_pos.y * u_flip, v_pos.z, 1.0);
+}
+"""
+
 const FRAG_GLSL: str = """
 #version 300 es
 precision highp float;
@@ -45,6 +77,7 @@ uniform float u_flip;
 uniform float u_glass;
 uniform sampler2D u_signs;
 uniform sampler2D u_light;
+uniform sampler2D u_photos;
 uniform vec3 u_feet[8]; // everyone's place on the floor and the size of their shadow
 out vec4 o_color;
 
@@ -92,7 +125,11 @@ void main() {
   if (u_flip < 0.0 && v_pos.y < 0.002) discard;
   vec2 du = dFdx(v_uv), dv = dFdy(v_uv);
   vec3 srgb = v_color;
-  if (v_uv.x >= 0.0) {
+  if (v_mat > 9.5) {
+    vec4 t = textureGrad(u_photos, v_uv, du, dv);
+    if (t.a < 0.5) discard; // between the hairs
+    srgb = t.rgb;
+  } else if (v_uv.x >= 0.0) {
     // The textures have no smaller versions of themselves, so average over the pixel here.
     vec4 sum = vec4(0.0);
     for (int i = 0; i < 9; i++) {
@@ -143,6 +180,8 @@ void main() {
     q.x += 0.15 * mod(floor(q.y / 0.15), 2.0);
     base = mix(base * (0.95 + 0.08 * hash(floor(q / vec2(0.3, 0.15)))), vec3(0.45), 0.6 * grid(q, vec2(0.3, 0.15), 0.003));
     gloss = 0.5;
+  } else if (v_mat > 9.5) { // photos have it all in them already
+    gloss = v_mat > 10.5 ? 0.5 : 0.0;
   } else if (v_mat > 8.5) { // leaves
     float leaf = 0.5 * blotch(face * 3.0) + 0.5 * blotch(face * 11.0);
     base *= 0.45 + 1.1 * leaf;

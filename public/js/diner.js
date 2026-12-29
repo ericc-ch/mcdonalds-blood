@@ -19,6 +19,29 @@ const addDepth = (canvas, signal) => {
   canvas.addEventListener('webglcontextrestored', () => gl.enable(gl.DEPTH_TEST), { signal });
 };
 
+/** Photos of people and cars, for u_photos in shaders.blood. blood-gpu takes textures only as raw pixels, which would
+ * be 20 MB here, so this puts them in a place that it leaves alone. */
+const PHOTO_UNIT = 3;
+const addPhotos = (canvas, ctx, signal) => {
+  const gl = canvas.getContext('webgl2');
+  const load = async () => {
+    const reply = await fetch(canvas.dataset.photos, { signal });
+    if (!reply.ok) throw new Error('photos: ' + reply.status);
+    const photos = await createImageBitmap(await reply.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    gl.activeTexture(gl.TEXTURE0 + PHOTO_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photos);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 5); // smaller, and neighbours run into each other
+    gl.activeTexture(gl.TEXTURE0);
+    photos.close();
+  };
+  const run = () => load().then(() => ctx.push('photos', '1'), () => { if (!signal.aborted) ctx.push('photos', '0'); });
+  run();
+  canvas.addEventListener('webglcontextrestored', run, { signal });
+};
+
 const listen = (canvas, ctx, signal) => {
   const on = (target, type, run) => target.addEventListener(type, run, { signal });
   const locked = () => document.pointerLockElement === canvas;
@@ -98,6 +121,7 @@ const stops = new WeakMap();
     const stop = new AbortController();
     stops.set(canvas, stop);
     addDepth(canvas, stop.signal);
+    addPhotos(canvas, ctx, stop.signal);
     listen(canvas, ctx, stop.signal);
   },
   destroyed(canvas) {

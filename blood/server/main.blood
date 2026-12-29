@@ -162,6 +162,8 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/cad3d.wasm", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/diner.wasm", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/diner-models.txt", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/diner-models.license.txt", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/favicon.svg", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/robots.txt", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/sitemap.xml", ROUTE_STATIC)?
@@ -290,6 +292,8 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         ("/js/diner.js", "application/javascript; charset=utf-8"),
         ("/cad3d.wasm", "application/wasm"),
         ("/diner.wasm", "application/wasm"),
+        ("/diner-models.txt", "text/plain; charset=utf-8"),
+        ("/diner-models.license.txt", "text/plain; charset=utf-8"),
         ("/kiosk.css", "text/css; charset=utf-8"),
         ("/kiosk.svg", "image/svg+xml"),
     ]
@@ -313,7 +317,7 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
             assets.insert("/fonts/${name}", make_static_asset("font/woff2", IMMUTABLE_CACHE_CONTROL, move bs, false))
         }
     }
-    let imgs: Vec<str> = ["fasteners.webp", "raw-metals.webp", "pipe-fittings.webp", "bearings-gears.webp"]
+    let imgs: Vec<str> = ["fasteners.webp", "raw-metals.webp", "pipe-fittings.webp", "bearings-gears.webp", "diner-models.webp"]
     for i in 0u64..imgs.len() {
         let name = imgs[i]
         if load_file_bytes("${site_dir}/img/${name}") is .Some(bs) {

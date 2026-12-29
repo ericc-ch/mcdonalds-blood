@@ -83,10 +83,7 @@ enum Role {
 
 struct Person {
     role: Role
-    looks: Looks
     pose: Pose
-    /// Distance walked along their route.
-    walked: f32
 }
 
 struct Game {
@@ -116,26 +113,23 @@ struct Game {
 }
 
 fn Game.new(calm: bool) -> Game {
-    let standing: [(Role, f32, f32, f32, u32, u32, u32, u32); 8] = [
-        (.Cashier, 0.6, -3.4, 3.14159, 0xd9a47au32, 0x3a2418u32, 0xda291cu32, 0x2a2b2eu32),
-        (.Cook, -3.3, -4.88, 0.0, 0x8a5a3cu32, 0x17110eu32, 0xda291cu32, 0x2a2b2eu32),
-        (.Decider, 0.62, -0.12, 3.14159, 0xf0c49au32, 0xb5793au32, 0x3f6fa3u32, 0x4a4f57u32),
-        (.Wanderer, 2.3, -1.5, 1.57, 0xc58a5eu32, 0x2a1b12u32, 0x7a9a5au32, 0x39424eu32),
-        (.Diner, -7.85, -0.38, 0.0, 0xe8b98eu32, 0x8b8b8bu32, 0xf0ece2u32, 0x5b5148u32),
-        (.Diner, -7.85, 0.53, 3.14159, 0x6f4630u32, 0x120d0au32, 0xe0a030u32, 0x39424eu32),
-        (.Diner, -5.12, 1.2, -1.5708, 0xf2cda6u32, 0x7a2f1bu32, 0x8a4a78u32, 0x2f3540u32),
-        (.Diner, 3.32, 3.6, 1.5708, 0xb77a50u32, 0x1c1410u32, 0x37506bu32, 0x6a5a48u32),
+    // In the order of `Models.people`
+    let standing: [(Role, f32, f32, f32, u64, u64); 8] = [
+        (.Cashier, 0.6, -3.4, 3.14159, STAND_F, WALK_F),
+        (.Cook, -3.3, -4.88, 0.0, COOK, WALK_M),
+        (.Decider, 0.62, -0.12, 3.14159, WAIT_M, WALK_M),
+        (.Wanderer, 2.3, -1.5, 1.57, STAND_F, WALK_F),
+        (.Diner, -7.85, -0.38, 0.0, SIT_M, WALK_M),
+        (.Diner, -7.85, 0.53, 3.14159, SIT_M, WALK_M),
+        (.Diner, -5.12, 1.2, -1.5708, SIT_F, WALK_F),
+        (.Diner, 3.32, 3.6, 1.5708, SIT_M, WALK_M),
     ]
     let people: Vec<Person> = []
     for i in 0u64..8u64 {
-        let (role, x, z, yaw, skin, hair, top, legs) = standing[i]
-        let pose = Pose.standing(vec3(x, 0.0, z), yaw)
-        if role == Role.Diner {
-            pose.sitting = true
-            pose.seat = 0.44
-        }
-        let cap = role == Role.Cashier || role == Role.Cook
-        people.push(Person { role, looks: Looks { skin, hair, top, legs, cap }, pose, walked: 0.0 })
+        let (role, x, z, yaw, still, walking) = standing[i]
+        people.push(Person { role, pose: Pose {
+            at: vec3(x, 0.0, z), yaw, sitting: role == Role.Diner, still, seconds: 0.0, walking, walked: 0.0, walk: 0.0, sip: 0.0, head_yaw: 0.0, look: 0.0,
+        } })
     }
     Game {
         mode: .Kiosk(0u64),
@@ -512,24 +506,18 @@ priv fn Game.move_people(mut g: Game, dt: f32) {
     for i in 0u64..g.people.len() {
         let role = g.people[i].role
         let pose = g.people[i].pose
-        let phase = g.seconds + i.to_f32() * 1.7
+        pose.seconds = g.seconds + i.to_f32() * 1.7
         match role {
-            .Cashier => pose.reach = 0.55 + 0.1 * std.f32.sin(phase * 2.2),
-            .Decider => {
-                pose.reach = 0.3 + 0.7 * std.f32.max(0.0, std.f32.sin(phase * 0.7))
-                pose.head_pitch = -0.1
-            }
+            .Cashier | .Decider => (),
             .Cook => {
                 // Grill, fryer, and a moment of work at each end
                 let run = 5.2
-                let cycle = std.f32.fract(phase / 14.0) * 2.0
+                let cycle = std.f32.fract(pose.seconds / 14.0) * 2.0
                 let there = cycle < 1.0
-                let k = std.f32.min(1.0, (if there { cycle } else { cycle - 1.0 }) / 0.55)
-                let x = if there { -3.3 + run * k } else { 1.9 - run * k }
-                pose.at = vec3(x, 0.0, -4.88)
-                pose.walk = if k < 1.0 { 1.0 } else { 0.0 }
-                pose.stride = x * 4.2
-                pose.reach = if k < 1.0 { 0.2 } else { 0.8 + 0.2 * std.f32.sin(phase * 7.0) }
+                let k = std.f32.min(1.0, (if there { cycle } else { cycle - 1.0 }) / 0.6)
+                pose.at = vec3(if there { -3.3 + run * k } else { 1.9 - run * k }, 0.0, -4.88)
+                pose.walked = run * k
+                pose.walk = pose.walk + ((if k < 1.0 { 1.0 } else { 0.0 }) - pose.walk) * std.f32.min(1.0, dt * 8.0)
                 let heading = if k >= 1.0 { 0.0 } else if there { -1.5708 } else { 1.5708 }
                 pose.yaw = pose.yaw + angle_to(pose.yaw, heading) * std.f32.min(1.0, dt * 8.0)
             }
@@ -537,25 +525,24 @@ priv fn Game.move_people(mut g: Game, dt: f32) {
                 let to_you = math.Vec2.new(eye.x - pose.at.x, eye.z - pose.at.z).length()
                 let go = to_you > 0.95 || g.mode is .Kiosk(_)
                 pose.walk = pose.walk + ((if go { 1.0 } else { 0.0 }) - pose.walk) * std.f32.min(1.0, dt * 6.0)
-                g.people[i].walked = g.people[i].walked + 1.05 * pose.walk * dt
-                let (at, heading) = along_loop([(2.4, -1.5), (-2.6, -1.5), (-2.6, 2.7), (2.4, 2.7)], g.people[i].walked)
+                pose.walked = pose.walked + 1.05 * pose.walk * dt
+                let (at, heading) = along_loop([(2.4, -1.5), (-2.6, -1.5), (-2.6, 2.7), (2.4, 2.7)], pose.walked)
                 pose.at = vec3(at.x, 0.0, at.y)
                 pose.yaw = pose.yaw + angle_to(pose.yaw, heading) * std.f32.min(1.0, dt * 5.0)
-                pose.stride = pose.stride + 4.6 * pose.walk * dt
             }
             .Diner => {
-                let chew = std.f32.fract(phase / 5.0)
-                pose.reach = 0.75
-                pose.bite = if chew < 0.4 { std.f32.sin(chew / 0.4 * std.f32.PI) } else { 0.0 }
-                pose.head_pitch = -0.22 + 0.03 * std.f32.sin(phase * 5.0)
+                // A sip takes 4 seconds of 11, and the cup stays at the mouth for most of the middle.
+                let t = std.f32.fract(pose.seconds / 11.0) * 11.0 / 4.0
+                pose.sip = if t < 1.0 { std.f32.min(1.0, 1.6 * std.f32.sin(t * std.f32.PI)) } else { 0.0 }
             }
         }
         // People look at whoever comes close, and at whoever fixes the ice-cream machine.
         let to = eye.sub(pose.at)
         let near = math.Vec2.new(to.x, to.z).length() < 2.8 || party
         let heading = angle_to(pose.yaw, std.f32.atan2(-to.x, -to.z))
-        let want = if near && std.f32.abs(heading) < 1.9 && !(g.mode is .Kiosk(_)) { std.f32.max(-1.2, std.f32.min(1.2, heading)) } else { 0.0 }
-        pose.head_yaw = pose.head_yaw + (want - pose.head_yaw) * std.f32.min(1.0, dt * 5.0)
+        let looks = near && std.f32.abs(heading) < 1.9 && !(g.mode is .Kiosk(_))
+        pose.look = pose.look + ((if looks { 1.0 } else { 0.0 }) - pose.look) * std.f32.min(1.0, dt * 5.0)
+        pose.head_yaw = pose.head_yaw + (std.f32.max(-0.9, std.f32.min(0.9, heading)) - pose.head_yaw) * std.f32.min(1.0, dt * 5.0)
         g.people[i].pose = pose
     }
 }

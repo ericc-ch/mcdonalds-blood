@@ -66,7 +66,7 @@ The NextFaster column comes from its README and source code, read in December 20
 - **Orders.** Checkout runs in one transaction: it saves the order, empties the cart and lowers the simulated stock. Stock refills every day at midnight UTC.
 - **3D viewer.** A WebAssembly module written in Blood, loaded only when the pointer or the keyboard reaches the 3D tab. The part's 3 KB model is fetched with the page. The 2D drawing stays in place until the first 3D frame is ready.
 - **Looks.** Colors come from McMaster-Carr's stylesheet. Their typefaces are licensed, so your system's Helvetica or Arial stands in for the text, and a squeezed [Jost](https://indestructibletype.com/Jost.html) for the logo and menu.
-- **There is an Easter egg.** It is in `blood/diner`, but finding it on the site is more fun. The site can't remember its own name, and it helps to be patient with it.
+- **There is an Easter egg.** It is in `blood/diner`, but finding it on the site is more fun. The site can't remember its own name, and it helps to be patient with it. Its people and cars are [free models](public/diner-models.license.txt) made by others.
 
 | Path | Contents |
 | --- | --- |
@@ -98,4 +98,4 @@ These are for spotting our own regressions, not for comparing with other sites. 
 | Database file | 75 MB |
 | JavaScript on every page, gzipped | 8.0 KB |
 | 3D viewer, only when opened, gzipped | 103 KB |
-| Easter egg, only when found, gzipped | 360 KB |
+| Easter egg, only when found, gzipped | 1.2 MB |

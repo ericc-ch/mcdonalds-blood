@@ -71,7 +71,8 @@ struct Room {
     tray: Range
     receipt: Range
     dishes: Vec<Range>
-    body: Body
+    cap: Range
+    forearm: Range
     solids: Vec<math.Aabb>
     spots: Vec<Spot>
     seats: Vec<Seat>
@@ -164,11 +165,16 @@ fn Room.build(screen_aspect: f32) -> Room {
         s.mesh.dish(d)
         dishes.push(s.mesh.since(at))
     }
-    let body = Body.build(mut s.mesh)
+    at = s.mesh.count
+    s.mesh.cap()
+    let cap = s.mesh.since(at)
+    at = s.mesh.count
+    s.mesh.forearm()
+    let forearm = s.mesh.since(at)
 
     Room {
         mesh: move s.mesh, outside, inside, floor, glass, board, broken, fixed, door, tray, receipt,
-        dishes: move dishes, body, solids: move s.solids, spots: move s.spots, seats: move s.seats, kiosks: move s.kiosks,
+        dishes: move dishes, cap, forearm, solids: move s.solids, spots: move s.spots, seats: move s.seats, kiosks: move s.kiosks,
     }
 }
 
@@ -677,25 +683,9 @@ priv fn Site.build_extras(mut s: Site) {
     }
 }
 
-/// Bodywork, glass and lights. It points north.
-priv fn Site.car(mut s: Site, paint: Ink) {
-    s.mesh.hull([
-        (-2.02, 0.3, 0.78), (-2.12, 0.5, 0.8), (-2.02, 0.7, 0.78), (-1.1, 0.84, 0.84), (-0.2, 0.9, 0.86), (1.5, 0.92, 0.85),
-        (2.06, 0.86, 0.79), (2.14, 0.55, 0.8), (2.04, 0.3, 0.78),
-    ], paint)
-    s.mesh.hull([(-0.95, 0.85, 0.77), (-0.25, 1.33, 0.62), (0.95, 1.36, 0.61), (1.7, 0.91, 0.75)], ink(0x1d2328u32, GLOSS))
-    s.mesh.hull([(-0.3, 1.325, 0.64), (-0.1, 1.39, 0.6), (0.8, 1.42, 0.59), (1.02, 1.34, 0.63)], paint)
-    for i in 0u32..2u32 {
-        let x = if i == 0u32 { -0.58 } else { 0.58 }
-        s.mesh.crate(x, 0.56, -2.06, 0.34, 0.12, 0.08, 0.02, ink(0xf4f6f8u32, GLOSS))
-        s.mesh.crate(x, 0.6, 2.08, 0.32, 0.13, 0.08, 0.02, ink(0xb01818u32, GLOSS))
-        s.mesh.crate(x * 1.62, 0.92, -0.62, 0.16, 0.11, 0.09, 0.02, paint)
-        // Shut lines of the doors
-        for k in 0u32..3u32 { s.mesh.crate(x * 1.475, 0.42, -0.62 + k.to_f32() * 0.95, 0.03, 0.46, 0.012, 0.0, ink(0x1c1d1fu32, MATTE)) }
-    }
-    s.mesh.crate(0.0, 0.36, -2.08, 0.9, 0.14, 0.06, 0.01, ink(0x1c1d1fu32, MATTE))
-    s.mesh.crate(0.0, 0.42, 2.12, 0.5, 0.12, 0.03, 0.004, ink(0xe8e6dcu32, MATTE))
-}
+/// Where the cars outside are, and which way they point.
+const PARKED: [(f32, f32, f32); 6] =
+    [(-8.6, 13.4, 0.0), (-2.8, 13.3, 3.14), (3.0, 13.6, 0.0), (8.9, 13.4, 3.14), (-14.5, 2.0, 1.57), (-22.0, 21.0, 1.57)]
 
 /// What the windows look out on.
 priv fn Site.build_outside(mut s: Site) {
@@ -716,22 +706,21 @@ priv fn Site.build_outside(mut s: Site) {
     // Parking
     let line = ink(0xf2f0e6u32, MATTE)
     for i in 0u32..8u32 { s.mesh.block(vec3(-10.05 + i.to_f32() * 2.9, -0.03, 11.0), vec3(-9.95 + i.to_f32() * 2.9, -0.02, 16.0), 0.0, line) }
-    let cars: [(f32, f32, f32, u32); 6] = [
-        (-8.6, 13.4, 0.0, 0xb8322au32), (-2.8, 13.3, 3.14, 0x2f5f8au32), (3.0, 13.6, 0.0, 0xe5e2dau32), (8.9, 13.4, 3.14, 0x3a3f44u32),
-        (-14.5, 2.0, 1.57, 0xe0a92cu32), (-22.0, 21.0, 1.57, 0x59846fu32),
-    ]
-    for i in 0u64..6u64 {
-        let (x, z, yaw, color) = cars[i]
-        s.mesh.place(x, -0.03, z, yaw)
-        s.car(ink(color, GLOSS))
-        for k in 0u32..4u32 {
-            let wx = if k % 2u32 == 0u32 { -0.86 } else { 0.86 }
-            let wz = if k < 2u32 { -1.35 } else { 1.35 }
-            s.mesh.rod(vec3(wx - 0.09, 0.33, wz), vec3(wx + 0.09, 0.33, wz), 0.33, ink(0x1c1d1fu32, MATTE))
-            s.mesh.rod(vec3(wx - 0.1, 0.33, wz), vec3(wx + 0.1, 0.33, wz), 0.17, ink(0xbfc5c9u32, METAL))
-        }
+    // The cars' shadows, away from the sun
+    let shade = ink(0x33363au32, MATTE)
+    for i in 0u64..PARKED.len() {
+        let (x, z, yaw) = PARKED[i]
+        let (sin, cos) = std.f32.sin_cos(yaw)
+        let (hx, hz) = (std.f32.abs(cos) * 0.85 + std.f32.abs(sin) * 2.15, std.f32.abs(sin) * 0.85 + std.f32.abs(cos) * 2.15)
+        let (dx, dz): (f32, f32) = (0.85, -0.95)
+        // The outline of the car on the ground, and of the same moved by the length of the shadow
+        let y: f32 = -0.025
+        let outline: [math.Vec3; 6] = [
+            vec3(x - hx, y, z + hz), vec3(x + hx, y, z + hz), vec3(x + hx + dx, y, z + hz + dz),
+            vec3(x + hx + dx, y, z - hz + dz), vec3(x - hx + dx, y, z - hz + dz), vec3(x - hx, y, z - hz),
+        ]
+        for k in 1u64..5u64 { s.mesh.tri(outline[0u64], outline[k], outline[k + 1u64], math.Vec3.Y, shade) }
     }
-    s.mesh.reset()
     // The sign on its pole
     s.mesh.can(-13.0, 0.0, 9.5, 0.22, 6.0, 16u32, ink(0xb9c0c5u32, METAL))
     s.mesh.place(-13.0, 7.1, 9.5, -0.95 + std.f32.PI)

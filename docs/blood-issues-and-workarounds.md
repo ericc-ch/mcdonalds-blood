@@ -40,8 +40,9 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 - No depth-write mask or face culling. Glass is simply drawn last.
 - No index buffers, so every triangle carries three full vertices: 15 MB for the restaurant.
 - No mipmaps, so small text shimmers. The fragment shader averages nine samples instead.
-- Textures come from bytes in WASM memory, not from an image address, and partial updates always start at (0, 0).
-- Vertex attributes are never switched off. After an instanced draw, a later draw with fewer attributes still reads the old ones, so `blood/diner` uses one layout for everything.
+- Textures come from bytes in WASM memory, not from an image address, and partial updates always start at (0, 0). The photos of the restaurant's people would be 20 MB that way instead of a 0.4 MB WebP. So `public/js/diner.js` loads them, on a texture unit that `blood-gpu` does not use.
+- No index buffers. The restaurant repeats every shared vertex, about 3 MB of them. There is no help for skeletons either: `models.blood` poses the bones and sends them to the shader with `uniform_4fv`, which works well.
+- Vertex attributes are never switched off. After an instanced draw, a later draw with fewer attributes still reads the old ones, so both layouts in `blood/diner` have the same four attributes.
 - The full-screen pass writes a depth of 0.5, which gets in the way once there is a depth buffer.
 
 ### 1.8 No pointer lock, mouse movement or multi-touch
@@ -54,7 +55,7 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 
 ### 1.10 `fetch` returns text only
 - **What happened**: the reply is a `str`, so models, pictures and sound files cannot be loaded as they are.
-- **Workaround**: the part viewer's model is a text format. The restaurant loads only an SVG, and makes its models, signs and sounds itself when it opens, which takes about a second.
+- **Workaround**: the part viewer's model is a text format. The restaurant loads an SVG and makes its own signs, sounds and furniture when it opens, which takes about a second. Its people and cars come as base64, which is a third larger, or a fifth once compressed, and WASM has to decode it.
 
 ### 1.11 An island cannot tell how long a frame takes to draw
 - **What happened**: the room should not show itself on a computer without a graphics card. But browsers do not wait for frames of a hidden canvas, so `dt_ms` looks perfect at 1 frame per second. `failIfMajorPerformanceCaveat` does not help, because Chrome gives out a software context anyway.

@@ -1,0 +1,262 @@
+/// Ready-made people, their movements, and the cars outside. `scripts/models/` makes `public/diner-models.txt`
+/// from free models, credited in `public/diner-models.license.txt`. `public/js/diner.js` loads their photos.
+///
+/// The file is base64, and in it everything is little-endian:
+/// - u16: how many people, bones, movements and cars.
+/// - For each bone, its parent as i16. -1 is the pelvis, which has none.
+/// - Each person: for each bone its place in its parent, and its place and turn in the room. Then a mesh.
+/// - Each movement: how many keys as u16 and the length of a stride. Each key: the place of the pelvis, then
+///   how each bone is turned in its parent.
+/// - Each car: a mesh.
+/// A mesh: how many vertices and triangles as u16, the vertices (place, u and v as u16, normal as 3 i8, two bones,
+/// the share of the first in 255ths), three u16 per triangle. A place is 3 i16 in 1/8192 m, a turn is 4 i16.
+namespace diner
+
+const BEND_VERTEX_BYTES: u32 = 44u32
+const KEYS_PER_SECOND: f32 = 10.0
+
+/// Movements, in the order of the file.
+const WALK_F: u64 = 0u64
+const WALK_M: u64 = 1u64
+const STAND_F: u64 = 2u64
+const WAIT_M: u64 = 3u64
+const COOK: u64 = 4u64
+const SIT_F: u64 = 5u64
+const SIT_M: u64 = 6u64
+/// A cup on its way to the mouth. The others go round and round.
+const SIP: u64 = 7u64
+
+/// Bones the game asks for, in the order of the file.
+const HEAD: u64 = 5u64
+const RIGHT_ARM: u64 = 13u64
+const RIGHT_HAND: u64 = 16u64
+
+/// A bone, or anything else that is only turned and moved.
+@derive(Copy)
+struct Joint {
+    turn: math.Quat
+    at: math.Vec3
+}
+
+fn Joint.mul(a: Joint, b: Joint) -> Joint {
+    Joint { turn: a.turn.mul(b.turn), at: a.at.add(a.turn.mul_vec3(b.at)) }
+}
+
+/// As two vec4 of `u_bones`.
+fn Joint.push_to(j: Joint, mut out: Vec<f32>) {
+    let vals: [f32; 8] = [j.turn.x, j.turn.y, j.turn.z, j.turn.w, j.at.x, j.at.y, j.at.z, 0.0]
+    for k in 0u64..8u64 { out.push(vals[k]) }
+}
+
+fn Joint.transform(j: Joint) -> math.Transform { math.Transform.from_rotation_translation(j.turn, j.at) }
+
+/// How a person is built: where each bone sits in its parent, and what undoes the pose the model was made in.
+struct Skeleton {
+    offsets: Vec<math.Vec3>
+    undo: Vec<Joint>
+}
+
+struct Clip {
+    keys: u64
+    /// Metres walked in one round, 0 for people who stay where they are.
+    stride: f32
+    places: Vec<math.Vec3>
+    turns: Vec<math.Quat>
+}
+
+struct Models {
+    /// Place, normal, u, v, two bones and the share of the first.
+    vertices: std.bytes.Bytes
+    people: Vec<Range>
+    cars: Vec<Range>
+    skeletons: Vec<Skeleton>
+    parents: Vec<i32>
+    clips: Vec<Clip>
+}
+
+priv struct Reader {
+    data: Vec<u8>
+    at: u64
+}
+
+priv fn Reader.u8(mut r: Reader) -> u32 {
+    let b = r.data[r.at].to_u32()
+    r.at += 1u64
+    b
+}
+
+priv fn Reader.u16(mut r: Reader) -> u32 {
+    let low = r.u8()
+    low | (r.u8() << 8u32)
+}
+
+priv fn Reader.i16(mut r: Reader) -> i32 {
+    let v = r.u16().to_i32()
+    if v > 32767 { v - 65536 } else { v }
+}
+
+priv fn Reader.i8(mut r: Reader) -> f32 {
+    let v = r.u8().to_f32()
+    if v > 127.0 { v - 256.0 } else { v }
+}
+
+priv fn Reader.metres(mut r: Reader) -> f32 { r.i16().to_f32() / 8192.0 }
+
+priv fn Reader.place(mut r: Reader) -> math.Vec3 {
+    let (x, y, z) = (r.metres(), r.metres(), r.metres())
+    vec3(x, y, z)
+}
+
+priv fn Reader.turn(mut r: Reader) -> math.Quat {
+    let (x, y, z, w) = (r.i16().to_f32(), r.i16().to_f32(), r.i16().to_f32(), r.i16().to_f32())
+    math.Quat.from_xyzw(x, y, z, w).normalize_or_identity()
+}
+
+/// Adds a mesh to `out`, with its triangles spelled out: blood-web draws no other kind.
+priv fn Reader.mesh(mut r: Reader, mut out: std.bytes.Bytes) -> Range {
+    let first = (out.len() / BEND_VERTEX_BYTES.to_u64()).to_u32()
+    let (vertices, triangles) = (r.u16().to_u64(), r.u16().to_u64())
+    let all: Vec<f32> = Vec.with_capacity<f32>(vertices * 11u64)
+    for _ in 0u64..vertices {
+        let p = r.place()
+        let (u, v) = (r.u16().to_f32() / 65535.0, r.u16().to_f32() / 65535.0)
+        let (nx, ny, nz) = (r.i8() / 127.0, r.i8() / 127.0, r.i8() / 127.0)
+        let (a, b, share) = (r.u8().to_f32(), r.u8().to_f32(), r.u8().to_f32() / 255.0)
+        let vals: [f32; 11] = [p.x, p.y, p.z, nx, ny, nz, u, v, a, b, share]
+        for i in 0u64..11u64 { all.push(vals[i]) }
+    }
+    for _ in 0u64..triangles * 3u64 {
+        let from = r.u16().to_u64() * 11u64
+        for i in from..from + 11u64 { out.push_u32_le(std.f32.to_bits(all[i])) }
+    }
+    Range { first, count: (triangles * 3u64).to_u32() }
+}
+
+priv fn base64_bytes(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(text.len() / 4u64 * 3u64)
+    let (bits, held) = (0u32, 0u32)
+    for i in 0u64..text.len() {
+        let c = text.byte(i).to_u32()
+        let six = if c >= 97u32 && c <= 122u32 {
+            c - 71u32
+        } else if c >= 65u32 && c <= 90u32 {
+            c - 65u32
+        } else if c >= 48u32 && c <= 57u32 {
+            c + 4u32
+        } else if c == 43u32 {
+            62u32
+        } else if c == 47u32 {
+            63u32
+        } else {
+            break // padding
+        }
+        bits = ((bits << 6u32) | six) & 0xffffffu32
+        held += 6u32
+        if held >= 8u32 {
+            held -= 8u32
+            out.push(((bits >> held) & 255u32).to_u8())
+        }
+    }
+    out
+}
+
+fn Models.read(file: str) -> Models {
+    let r = Reader { data: base64_bytes(file), at: 0u64 }
+    let (people, bones, clips, cars) = (r.u16(), r.u16().to_u64(), r.u16(), r.u16())
+    let m = Models {
+        vertices: std.bytes.Bytes.with_capacity(4_000_000u64), people: [], cars: [], skeletons: [], parents: [], clips: [],
+    }
+    for _ in 0u64..bones { m.parents.push(r.i16()) }
+    for _ in 0u32..people {
+        let s = Skeleton { offsets: [], undo: [] }
+        for _ in 0u64..bones {
+            s.offsets.push(r.place())
+            let at = r.place()
+            let back = r.turn().conjugate()
+            s.undo.push(Joint { turn: back, at: back.mul_vec3(at).neg() })
+        }
+        m.skeletons.push(move s)
+        let body = r.mesh(mut m.vertices)
+        m.people.push(body)
+    }
+    for _ in 0u32..clips {
+        let clip = Clip { keys: r.u16().to_u64(), stride: r.metres(), places: [], turns: [] }
+        for _ in 0u64..clip.keys {
+            clip.places.push(r.place())
+            for _ in 0u64..bones { clip.turns.push(r.turn()) }
+        }
+        m.clips.push(move clip)
+    }
+    for _ in 0u32..cars {
+        let car = r.mesh(mut m.vertices)
+        m.cars.push(car)
+    }
+    m
+}
+
+/// A moment in a movement: two keys, and how far it is from the one to the other.
+@derive(Copy)
+priv struct Moment {
+    clip: u64
+    from: u64
+    to: u64
+    part: f32
+}
+
+/// `key` is where in the movement, counted in keys.
+priv fn Models.moment(m: Models, clip: u64, key: f32) -> Moment {
+    let n = m.clips[clip].keys
+    let round = n.to_f32()
+    let k = if clip == SIP { std.f32.max(0.0, std.f32.min(round - 1.001, key)) } else { std.f32.fract(key / round) * round }
+    let from = std.num.min(k.to_u64(), n - 1u64)
+    Moment { clip, from, to: (from + 1u64) % n, part: k - from.to_f32() }
+}
+
+priv fn Models.place(m: Models, at: Moment) -> math.Vec3 {
+    m.clips[at.clip].places[at.from].lerp(m.clips[at.clip].places[at.to], at.part)
+}
+
+priv fn Models.turn(m: Models, at: Moment, bone: u64) -> math.Quat {
+    let bones = m.parents.len()
+    m.clips[at.clip].turns[at.from * bones + bone].nlerp(m.clips[at.clip].turns[at.to * bones + bone], at.part)
+}
+
+/// Where the bones of person `i` are.
+fn Models.bones(m: Models, i: u64, p: Pose) -> Vec<Joint> {
+    let root = Joint { turn: math.Quat.from_rotation_y(p.yaw), at: p.at }
+    let walk = m.clips[p.walking]
+    let a = m.moment(p.still, p.seconds * KEYS_PER_SECOND)
+    let b = m.moment(p.walking, p.walked / walk.stride * walk.keys.to_f32())
+    let sip = m.moment(SIP, p.sip * m.clips[SIP].keys.to_f32())
+    let lift = std.f32.min(1.0, p.sip * 4.0)
+    let out: Vec<Joint> = []
+    for bone in 0u64..m.parents.len() {
+        let turn = m.turn(a, bone).nlerp(m.turn(b, bone), p.walk)
+        if bone >= RIGHT_ARM && bone <= RIGHT_HAND { turn = turn.nlerp(m.turn(sip, bone), lift) }
+        let up = m.parents[bone]
+        let joint = if up < 0 {
+            root.mul(Joint { turn, at: m.place(a).lerp(m.place(b), p.walk) })
+        } else {
+            out[up.to_u64()].mul(Joint { turn, at: m.skeletons[i].offsets[bone] })
+        }
+        if bone == HEAD {
+            let ahead = joint.turn.mul(m.skeletons[i].undo[bone].turn).mul_vec3(vec3(0.0, 0.0, -1.0))
+            let now = angle_to(p.yaw, std.f32.atan2(-ahead.x, -ahead.z))
+            joint.turn = math.Quat.from_rotation_y((p.head_yaw - now) * p.look).mul(joint.turn)
+        }
+        out.push(joint)
+    }
+    out
+}
+
+/// How a bone is turned from where it is in someone who just stands there.
+fn Models.turned(m: Models, i: u64, bones: Vec<Joint>, bone: u64) -> math.Quat {
+    bones[bone].turn.mul(m.skeletons[i].undo[bone].turn)
+}
+
+/// What `u_bones` wants: for each bone, how it turns and moves the vertices that follow it.
+fn Models.bend(m: Models, i: u64, bones: Vec<Joint>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(bones.len() * 8u64)
+    for bone in 0u64..bones.len() { bones[bone].mul(m.skeletons[i].undo[bone]).push_to(mut out) }
+    out
+}

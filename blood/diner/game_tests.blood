@@ -171,3 +171,11 @@ test "the slide ends in the pit" {
     assert g.mode == Mode.Walk
     assert in_pit(g.view.eye.x, g.view.eye.z)
 }
+
+test "base64 of every length" {
+    let texts: [(str, str); 5] = [("", ""), ("TQ==", "M"), ("TWM=", "Mc"), ("TWNO", "McN"), ("Pz8/Pn4+", "???>~>")]
+    for i in 0u64..texts.len() {
+        let (code, plain) = texts[i]
+        assert std.text.from_utf8_lossy(base64_bytes(code)) == plain
+    }
+}
