@@ -19,7 +19,10 @@ blood check && blood lint blood/                              # types and lint
 blood test --engine native blood/solid/mesh_tests.blood       # 3D triangle ordering
 blood test --engine native blood/solid/camera_tests.blood     # dragging the 3D view
 sh scripts/smoke.sh                                           # HTTP checks against the running server
+bun install && bun run test                                   # every feature in a real browser
 ```
+
+The browser tests in `e2e/app` start their own server with a fresh database, and need `sh scripts/build.sh` first. GitHub Actions runs all of these on every push. `e2e/live` checks the public site after a deploy and only reads pages.
 
 To put it online, run `nix develop -c bun run deploy`. [docs/deployment.md](docs/deployment.md) explains the setup: Fly.io behind Cloudflare, managed with [Alchemy](https://alchemy.run), about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
 

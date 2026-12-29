@@ -4,8 +4,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "playwright test",
+    "test:live": "playwright test --config playwright.live.config.ts",
     "plan": "alchemy plan --stage prod",
-    "deploy": "alchemy deploy --stage prod",
+    "deploy": "alchemy deploy --stage prod && bun run test:live",
     "destroy": "alchemy destroy --stage prod"
   },
   "devDependencies": {
@@ -13,6 +15,8 @@
     "@alchemy.run/fly": "2.0.0-beta.88",
     "@effect/platform-bun": "4.2.2",
     "@effect/platform-node": "4.2.2",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^26.6.12",
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.2",
     "typescript": "^6.0.0"

@@ -1,0 +1,90 @@
+import type { Page } from "@playwright/test";
+import { addToCart, cartCount, cents, expect, expectNoReload, markDocument, OTHER_PART, PART, SCREWS, test } from "./helpers";
+
+const line = (page: Page, part: string) => page.locator("tbody tr").filter({ has: page.getByRole("link", { name: part, exact: true }) });
+const summary = async (page: Page) => {
+  const values = await page.locator(".summary-list dd").allInnerTexts();
+  const [subtotal, shipping, tax, total] = values.map((v) => (v === "FREE" ? 0 : cents(v)));
+  return { subtotal: subtotal!, shipping: shipping!, tax: tax!, total: total! };
+};
+
+test("adding from the parts table and product page updates the count in place", async ({ page }) => {
+  await page.goto(SCREWS);
+  await markDocument(page);
+  await page.getByLabel(`Quantity for ${PART}`).fill("2");
+  await page.locator(".spec-row").filter({ hasText: PART }).getByRole("button", { name: "Add" }).click();
+  await expect(cartCount(page)).toHaveText("2");
+  await page.getByRole("link", { name: PART, exact: true }).click();
+  await page.getByRole("button", { name: "Add to Order" }).click();
+  await expect(cartCount(page)).toHaveText("3");
+  await expectNoReload(page);
+
+  // Cached pages arrive without a count and fill it in.
+  await page.goto("/");
+  await expect(cartCount(page)).toHaveText("3");
+});
+
+test("quantities can be changed, removed and cleared", async ({ page }) => {
+  await addToCart(page, PART, 1);
+  await addToCart(page, OTHER_PART, 1);
+  await page.goto("/cart");
+  const quantity = page.getByLabel(`Update quantity for ${PART}`);
+  await quantity.fill("7");
+  await line(page, PART).getByRole("button", { name: "Update" }).click();
+  await expect(quantity).toHaveValue("7");
+  await expect(cartCount(page)).toHaveText("8");
+
+  await line(page, OTHER_PART).getByRole("button", { name: "Remove" }).click();
+  await expect(line(page, OTHER_PART)).toHaveCount(0);
+  await expect(cartCount(page)).toHaveText("7");
+
+  await page.getByRole("button", { name: "Clear Order" }).click();
+  await expect(page.getByRole("heading", { name: "Your order is empty" })).toBeVisible();
+  await expect(cartCount(page)).toHaveText("0");
+});
+
+test("volume discounts, shipping and tax add up", async ({ page }) => {
+  await page.goto(`/p/${PART}`);
+  const list = cents(await page.locator(".buy-price").innerText());
+  for (const [packs, percent] of [[4, 100], [5, 92], [9, 92], [10, 85]] as const) {
+    await page.goto("/cart");
+    if (packs === 4) await addToCart(page, PART, 4);
+    await page.goto("/cart");
+    await page.getByLabel(`Update quantity for ${PART}`).fill(String(packs));
+    await line(page, PART).getByRole("button", { name: "Update" }).click();
+    await expect(page.locator(".summary-list dt").first()).toHaveText(`Subtotal (${packs} packs)`);
+
+    const unit = Math.floor((list * percent) / 100);
+    const subtotal = unit * packs;
+    const shipping = subtotal >= 150_00 ? 0 : 9_95;
+    const tax = Math.floor((subtotal * 7) / 100);
+    expect(await summary(page), `${packs} packs`).toEqual({ subtotal, shipping, tax, total: subtotal + shipping + tax });
+  }
+});
+
+test("a pasted parts list goes into the cart, and unknown parts are named", async ({ page }) => {
+  await page.goto("/quick-order");
+  await page.locator("#bom-textarea").fill(`${PART}, 5\n${OTHER_PART.toLowerCase()}\t2\nNOPE-1, 3\n\n91251A104;4`);
+  await page.getByRole("button", { name: "Add All to Order" }).click();
+  await expect(page.locator(".alert-box")).toContainText("Added 3 line item(s)");
+  await expect(page.locator(".alert-box")).toContainText("NOPE-1");
+  await expect(cartCount(page)).toHaveText("11");
+  await page.getByRole("link", { name: /Review Order/ }).click();
+  await expect(page.getByLabel(`Update quantity for ${PART}`)).toHaveValue("5");
+  await expect(page.getByLabel(`Update quantity for ${OTHER_PART}`)).toHaveValue("2");
+});
+
+test("quick order takes single lines and has a working sample", async ({ page }) => {
+  await page.goto("/quick-order");
+  await page.locator('[name="p1"]').fill(PART);
+  await page.locator('[name="q1"]').fill("3");
+  await page.locator('[name="p6"]').fill(OTHER_PART);
+  await page.getByRole("button", { name: "Add Lines to Order" }).click();
+  await expect(page.locator(".alert-box--ok")).toContainText("Added 2 line item(s)");
+  await expect(cartCount(page)).toHaveText("4");
+
+  await page.getByRole("button", { name: "Load Sample 5-Part BOM" }).click();
+  await page.getByRole("button", { name: "Add All to Order" }).click();
+  await expect(page.locator(".alert-box--ok")).toContainText("Added 5 line item(s)");
+  await expect(cartCount(page)).toHaveText("16");
+});

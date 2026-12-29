@@ -20,7 +20,7 @@ nix develop
 bun install
 bunx alchemy profile edit --add Fly   # once: paste an organization token from the Tokens page of the Fly dashboard
 bun run plan                          # shows the changes, makes none
-bun run deploy
+bun run deploy                        # also checks the public site in a browser afterwards
 ```
 
 The certificate can take a few minutes the first time. Until then Cloudflare shows an SSL error.
@@ -44,6 +44,8 @@ Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 
 A deploy can end with `NotFound: machine not found` although the new machine runs. Check the site, then run the deploy again so that Alchemy records the result. The image is already built, so that is quick.
+
+`bun run test:live` repeats only the browser check. It adds a parameter to every request, so it sees the server and not an old copy in the cache.
 
 The volume keeps its database, so changes to the catalog generator do not reach a deployed site. To start again with the catalog from the new image, which **deletes all accounts, carts and orders**, install `flyctl` and run:
 

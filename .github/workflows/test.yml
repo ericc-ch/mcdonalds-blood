@@ -1,0 +1,59 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_VERSION: 0.0.25 # same release as package.lock
+      BLOOD_CC: clang
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ hashFiles('package.lock') }}-${{ github.sha }}
+          restore-keys: blood-${{ hashFiles('package.lock') }}-
+      - name: Install Blood and the linker
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: sh scripts/build.sh
+      - run: blood check
+      - run: blood test --engine native blood/solid/mesh_tests.blood
+      - run: blood test --engine native blood/solid/camera_tests.blood
+
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bunx playwright install --with-deps --no-shell chromium
+      - run: bun run test
+      - name: HTTP checks
+        run: |
+          PORT=3000 CATALOG_DB=target/smoke.sqlite ./target/mcdonnell-server &
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3000/api/health
+          sh scripts/smoke.sh
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-traces
+          path: target/e2e

@@ -11,12 +11,19 @@ ENV PATH="/root/.blood/bin:${PATH}" BLOOD_CC=clang
 ENV BLOOD_CPU=generic
 
 WORKDIR /src
+# A step of its own, so the packages are only downloaded again when these files change.
+COPY workspace.blood package.lock ./
+COPY vendor ./vendor
+COPY blood/cad3d/package.blood ./blood/cad3d/
+COPY blood/catalog/package.blood ./blood/catalog/
+COPY blood/server/package.blood ./blood/server/
+COPY blood/solid/package.blood ./blood/solid/
+COPY blood/ssg/package.blood ./blood/ssg/
+RUN blood pkg fetch
 COPY . .
 # Public address for the sitemap, canonical links and link previews. Keep it equal to HOST in alchemy.run.ts.
 ARG SITE_ORIGIN=https://mcmaster.ericc.ch
-# The cache mount keeps compiled code between builds on the same computer.
-RUN --mount=type=cache,target=/root/.cache/blood \
-    SITE_ORIGIN="$SITE_ORIGIN" sh scripts/build.sh
+RUN SITE_ORIGIN="$SITE_ORIGIN" sh scripts/build.sh
 
 # Seed here rather than on first boot: a small Fly machine gets 5 s of CPU burst and is then throttled
 # to 1/16 of a core, which would stretch seeding a million rows to minutes.

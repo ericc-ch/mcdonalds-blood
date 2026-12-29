@@ -1246,7 +1246,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .catalog-shell { grid-template-columns: 1fr; }
   .cat-rail, .facet-rail { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--border); }
   .catalog-content { padding: 16px; }
-  .quick-grid, .hub-sub-grid, .related-grid { grid-template-columns: 1fr; }
+  .quick-grid, .hub-sub-grid, .related-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 48-Tile Raster Hardware Sprite Sheet (1 cached HTTP request, 8 cols x 6 rows) */
