@@ -73,6 +73,15 @@ pub fn build_filter_url(base_path: str, fq: FilterQuery, key: str, val: str, tog
 
 /// Shared 3-zone top bar contract: Brand wordmark — Search & 3 single-line nav links — Cart primary action.
 pub fn draw_header(meta: PageMeta, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("demo-banner")
+        v.attr("role", "note")
+        v.div { v =>
+            v.class("demo-banner__inner")
+            v.strong { v => v.text("DEMO SITE — NOT A REAL STORE:") }
+            v.text(" Synthetic 1,000,000-SKU catalog & mock checkout for technical benchmarking. Not affiliated with McMaster-Carr — no real payments or shipping.")
+        }
+    }
     v.header { v =>
         v.class("topbar")
         v.div { v =>
@@ -157,9 +166,9 @@ pub fn draw_footer(mut v: web.View<web.NoMsg>) {
             v.class("site-footer__inner")
             v.div { v =>
                 v.class("site-footer__brand")
-                v.span { v => v.class("site-footer__title"); v.text("McMaster-Blood Industrial Supply") }
+                v.span { v => v.class("site-footer__title"); v.text("McMaster-Blood Demo") }
                 v.span { v => v.class("site-footer__sep"); v.aria_hidden(); v.text("·") }
-                v.span { v => v.text("1,000,000 in-stock mechanical, fluid, and electrical components") }
+                v.span { v => v.text("Fake storefront · Synthetic 1,000,000-SKU catalog · Not affiliated with McMaster-Carr") }
             }
             v.div { v =>
                 v.class("site-footer__links")
@@ -1311,7 +1320,12 @@ pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>
                 // Right: Summary + Mock Checkout Form
                 v.aside { v =>
                     v.class("checkout-card")
-                    v.h2 { v => v.class("section-title"); v.text("Order Summary & Checkout") }
+                    v.h2 { v => v.class("section-title"); v.text("Order Summary & Mock Checkout") }
+                    v.div { v =>
+                        v.class("demo-checkout-note")
+                        v.strong { v => v.text("Fake checkout — demo only.") }
+                        v.text(" Nothing is charged or shipped. Do not enter real payment or personal info. Submitting saves a simulated order and decrements demo warehouse stock in bsqlite.")
+                    }
                     v.dl { v =>
                         v.class("summary-list")
                         v.div { v =>
@@ -1381,7 +1395,7 @@ pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>
                         v.button { v =>
                             v.type_attr("submit")
                             v.class("btn-primary btn-full")
-                            v.text("Place Order · ${format_price(grand_total)}")
+                            v.text("Place Demo Order (Not Real) · ${format_price(grand_total)}")
                         }
                     }
                 }

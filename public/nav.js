@@ -341,8 +341,77 @@
     navigate(a.href, { push: true, scrollY: 0, preserveRail: a.hasAttribute('data-preserve-rail') });
   });
 
+  let bwGpuPromise = null;
+  const loadScriptOnce = (src) =>
+    new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.type = 'module';
+      s.src = src;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('Failed to load ' + src));
+      document.head.appendChild(s);
+    });
+  const ensureBloodWebGpu = () => {
+    if (!bwGpuPromise) {
+      bwGpuPromise = loadScriptOnce('/js/blood-gpu.min.js')
+        .then(() => loadScriptOnce('/js/blood-dom.min.js'))
+        .catch((err) => {
+          bwGpuPromise = null;
+          throw err;
+        });
+    }
+    return bwGpuPromise;
+  };
+
   // Suppress duplicate click after mousedown, handle keyboard Enter click
   document.addEventListener('click', (e) => {
+    const cadTab = e.target && e.target.closest ? e.target.closest('[data-cad-tab]') : null;
+    if (cadTab) {
+      const mode = cadTab.getAttribute('data-cad-tab');
+      const box = cadTab.closest('.cad-box');
+      if (!box) return;
+      box.querySelectorAll('[data-cad-tab]').forEach((b) => {
+        const active = b.getAttribute('data-cad-tab') === mode;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      const view2d = box.querySelector('#cad-2d-view');
+      const slot3d = box.querySelector('#cad-3d-slot');
+      if (mode === '3d' && slot3d) {
+        if (view2d) view2d.setAttribute('hidden', 'hidden');
+        slot3d.removeAttribute('hidden');
+        if (!slot3d.querySelector('[data-bw-island]')) {
+          const loading = document.createElement('div');
+          loading.className = 'cad3d-loading';
+          loading.textContent = 'Loading blood-web WebGL2 3D CAD viewer…';
+          slot3d.replaceChildren(loading);
+          ensureBloodWebGpu()
+            .then(() => {
+              if (!slot3d.isConnected || slot3d.hasAttribute('hidden')) return;
+              const host = document.createElement('div');
+              host.setAttribute('data-bw-island', 'cad3d');
+              host.setAttribute('data-bw-src', '/cad3d.wasm');
+              host.setAttribute('data-bw-mode', 'mount');
+              host.setAttribute('data-bw-on', 'load');
+              host.setAttribute('data-bw-state', slot3d.getAttribute('data-cad3d-state') || '');
+              slot3d.replaceChildren(host);
+            })
+            .catch(() => {
+              const errEl = document.createElement('div');
+              errEl.className = 'cad3d-loading';
+              errEl.textContent = 'WebGL2 3D preview unavailable in this browser.';
+              slot3d.replaceChildren(errEl);
+            });
+        }
+      } else {
+        if (slot3d) {
+          slot3d.setAttribute('hidden', 'hidden');
+          slot3d.replaceChildren();
+        }
+        if (view2d) view2d.removeAttribute('hidden');
+      }
+      return;
+    }
     const fillBtn = e.target && e.target.closest ? e.target.closest('[data-fill-sample]') : null;
     if (fillBtn) {
       const ta = document.getElementById('bom-textarea');
