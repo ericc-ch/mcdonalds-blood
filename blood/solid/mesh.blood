@@ -3,7 +3,7 @@
 /// blood-web's WebGL2 context has no depth buffer, so triangles are ordered with a BSP tree. Unlike
 /// sorting by centroid, that order is exact from every angle; triangles that straddle a splitting
 /// plane are cut once, when the tree is built.
-namespace cad3d
+namespace solid
 
 @derive(Copy)
 pub struct Vec3 {

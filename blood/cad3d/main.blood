@@ -11,6 +11,8 @@ const REQ_FRAME: u32 = 3u32
 const PROGRAM: u32 = 1u32
 const VERTICES: u32 = 1u32
 const FLOATS_PER_VERTEX: u32 = 6u32
+/// Rotation per pixel dragged.
+const DRAG_RADIANS: f64 = 0.01
 
 const VERT_GLSL: str = """
 #version 300 es
@@ -70,11 +72,10 @@ enum Load {
 
 struct State {
     url: str
-    color: Vec3
-    mesh: Mesh
+    color: solid.Vec3
+    mesh: solid.Mesh
     load: Load
-    yaw: f64
-    pitch: f64
+    camera: solid.Camera
     zoom: f64
     preset: Option<ViewPreset>
     dragging: bool
@@ -86,23 +87,22 @@ struct State {
 }
 
 /// `rrggbb` as 0..1 channels. The server always sends one; an unreadable value draws gray.
-priv fn parse_color(hex: str) -> Vec3 {
+priv fn parse_color(hex: str) -> solid.Vec3 {
     let rgb = std.enc.hex_decode_vec(hex) catch { std.Malformed => [] }
-    if rgb.len() != 3u64 { return Vec3 { x: 0.7, y: 0.7, z: 0.7 } }
-    Vec3 { x: rgb[0u64].to_f64() / 255.0, y: rgb[1u64].to_f64() / 255.0, z: rgb[2u64].to_f64() / 255.0 }
+    if rgb.len() != 3u64 { return solid.Vec3 { x: 0.7, y: 0.7, z: 0.7 } }
+    solid.Vec3 { x: rgb[0u64].to_f64() / 255.0, y: rgb[1u64].to_f64() / 255.0, z: rgb[2u64].to_f64() / 255.0 }
 }
 
 priv fn State.new(init: str) -> State {
     let parts = init.split("|")
-    let s = State {
+    State {
         url: parts[0u64].clone(),
         color: parse_color(if parts.len() > 1u64 { parts[1u64].clone() } else { "" }),
-        mesh: Mesh.build([]),
+        mesh: solid.Mesh.build([]),
         load: Load.Loading,
-        yaw: 0.0,
-        pitch: 0.0,
+        camera: preset_camera(.Iso),
         zoom: 1.0,
-        preset: .None,
+        preset: .Some(.Iso),
         dragging: false,
         last_x: 0.0,
         last_y: 0.0,
@@ -110,20 +110,14 @@ priv fn State.new(init: str) -> State {
         frame_queued: false,
         program_ready: false,
     }
-    apply_preset(mut s, .Iso)
-    s
 }
 
-priv fn apply_preset(mut s: State, p: ViewPreset) {
-    let (yaw, pitch): (f64, f64) = match p {
-        .Iso => (0.75, 0.5),
-        .Side => (0.0, 0.0),
-        .End => (0.0, 1.5707963),
+priv fn preset_camera(p: ViewPreset) -> solid.Camera {
+    match p {
+        .Iso => solid.Camera.at(0.75, 0.5),
+        .Side => solid.Camera.at(0.0, 0.0),
+        .End => solid.Camera.at(0.0, 1.5707963),
     }
-    s.yaw = yaw
-    s.pitch = pitch
-    s.zoom = 1.0
-    s.preset = .Some(p)
 }
 
 priv fn queue_frame(mut s: State, mut cmds: web.Cmds<Msg>) {
@@ -151,9 +145,7 @@ priv fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) 
         .Move => {
             if !s.dragging { return false }
             let p = web.PointerEvent.parse(ev.value)
-            // Dragging moves the surface under the pointer, so the camera goes the other way.
-            s.yaw = s.yaw - (p.client_x - s.last_x) * 0.01
-            s.pitch = std.f64.clamp(s.pitch + (p.client_y - s.last_y) * 0.01, -1.5707963, 1.5707963)
+            s.camera = s.camera.drag((p.client_x - s.last_x) * DRAG_RADIANS, (p.client_y - s.last_y) * DRAG_RADIANS)
             s.last_x = p.client_x
             s.last_y = p.client_y
             let had_preset = s.preset is .Some(_)
@@ -166,7 +158,9 @@ priv fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) 
             false
         }
         .Preset(p) => {
-            apply_preset(mut s, p)
+            s.camera = preset_camera(p)
+            s.zoom = 1.0
+            s.preset = .Some(p)
             queue_frame(mut s, mut cmds)
             true
         }
@@ -191,9 +185,9 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
             false
         }
         .FetchOk(_, reply) => {
-            let tris = parse_stl(reply.body)
+            let tris = solid.parse_stl(reply.body)
             s.load = if reply.status == 200u32 && !tris.is_empty() { Load.Ready } else { Load.Failed }
-            s.mesh = Mesh.build(move tris)
+            s.mesh = solid.Mesh.build(move tris)
             queue_frame(mut s, mut cmds)
             true
         }
@@ -215,24 +209,17 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
     }
 }
 
-priv fn push_vertex(mut out: std.bytes.Bytes, p: Vec3, n: Vec3) {
+priv fn push_vertex(mut out: std.bytes.Bytes, p: solid.Vec3, n: solid.Vec3) {
     let vals: [f64; 6] = [p.x, p.y, p.z, n.x, n.y, n.z]
     for i in 0u64..6u64 { out.push_u32_le(std.f32.to_bits(vals[i].to_f32())) }
 }
 
-priv fn set_vec3(mut g: web.GpuBuf, name: str, v: Vec3) {
+priv fn set_vec3(mut g: web.GpuBuf, name: str, v: solid.Vec3) {
     g.uniform_3f(name, v.x.to_f32(), v.y.to_f32(), v.z.to_f32())
 }
 
 priv fn render(mut s: State) -> Vec<u8> {
-    // Parts lie along Z. Yaw turns the camera around the part and pitch lifts it toward the +Z end.
-    let (sy, cy) = std.f64.sin_cos(s.yaw)
-    let (sp, cp) = std.f64.sin_cos(s.pitch)
-    let eye = Vec3 { x: cy * cp, y: sy * cp, z: sp }
-    let side = Vec3 { x: -sy, y: cy, z: 0.0 }
-    let along = cross(eye, side)
-
-    let tris = s.mesh.back_to_front(eye)
+    let tris = s.mesh.back_to_front(s.camera.eye)
     let verts = std.bytes.Bytes.with_capacity(tris.len() * 72u64)
     for i in 0u64..tris.len() {
         let t = tris[i]
@@ -251,10 +238,9 @@ priv fn render(mut s: State) -> Vec<u8> {
     g.clear_color(0.937f32, 0.957f32, 0.945f32, 1.0f32)
     g.set_blend(web.GPU_BLEND_NONE)
     g.use_program(PROGRAM)
-    // Screen X is the part's long axis so that shanks lie flat, as they do in the 2D drawing.
-    set_vec3(mut g, "u_right", along)
-    set_vec3(mut g, "u_up", Vec3 { x: -side.x, y: -side.y, z: -side.z })
-    set_vec3(mut g, "u_eye", eye)
+    set_vec3(mut g, "u_right", s.camera.right)
+    set_vec3(mut g, "u_up", s.camera.up)
+    set_vec3(mut g, "u_eye", s.camera.eye)
     set_vec3(mut g, "u_center", s.mesh.center)
     set_vec3(mut g, "u_color", s.color)
     let fit = 0.88 * s.zoom / s.mesh.radius

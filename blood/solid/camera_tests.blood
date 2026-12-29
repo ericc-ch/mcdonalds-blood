@@ -1,0 +1,36 @@
+namespace solid
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+priv fn is_square(c: Camera) -> bool {
+    near(dot(c.right, c.right), 1.0) && near(dot(c.up, c.up), 1.0) && near(dot(c.eye, c.eye), 1.0)
+        && near(dot(c.right, c.up), 0.0) && near(dot(c.right, c.eye), 0.0) && near(dot(c.up, c.eye), 0.0)
+        && near(dot(cross(c.right, c.up), c.eye), 1.0)
+}
+
+test "the long axis runs left to right" {
+    let c = Camera.at(0.75, 0.5)
+    assert is_square(c)
+    assert c.right.z > 0.8
+    assert near(c.up.z, 0.0)
+}
+
+test "the near surface follows the pointer from every angle" {
+    for a in 0u64..8u64 {
+        for e in 0u64..7u64 {
+            let c = Camera.at(a.to_f64() * 0.8, e.to_f64() * 0.5235987 - 1.5707963)
+            // The surface point closest to the viewer starts in the middle of the screen.
+            let p = c.eye
+            let across = c.drag(0.2, 0.0)
+            assert dot(p, across.right) > 0.19 && near(dot(p, across.up), 0.0)
+            let down = c.drag(0.0, 0.2)
+            assert dot(p, down.up) < -0.19 && near(dot(p, down.right), 0.0)
+        }
+    }
+}
+
+test "a long drag keeps the axes square" {
+    let c = Camera.at(0.75, 0.5)
+    for i in 0u64..5000u64 { c = c.drag(0.013, if i % 3u64 == 0u64 { 0.02 } else { -0.007 }) }
+    assert is_square(c)
+}

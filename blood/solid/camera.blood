@@ -1,0 +1,47 @@
+/// Orthographic camera for looking at one part.
+namespace solid
+
+/// Three perpendicular unit vectors. `eye` points from the part to the viewer.
+pub struct Camera {
+    pub right: Vec3
+    pub up: Vec3
+    pub eye: Vec3
+}
+
+/// `a * s + b * t`
+priv fn mix(a: Vec3, s: f64, b: Vec3, t: f64) -> Vec3 {
+    Vec3 { x: a.x * s + b.x * t, y: a.y * s + b.y * t, z: a.z * s + b.z * t }
+}
+
+priv fn unit(v: Vec3) -> Vec3 { mix(v, 1.0 / std.f64.sqrt(dot(v, v)), v, 0.0) }
+
+/// A camera `around` radians about the part's long axis (Z) and tipped `toward_end` radians to its
+/// +Z end. The long axis runs left to right on screen, as it does in the 2D drawing.
+pub fn Camera.at(around: f64, toward_end: f64) -> Camera {
+    let (sa, ca) = std.f64.sin_cos(around)
+    let (se, ce) = std.f64.sin_cos(toward_end)
+    let eye = Vec3 { x: ca * ce, y: sa * ce, z: se }
+    let up = Vec3 { x: sa, y: -ca, z: 0.0 }
+    Camera { right: cross(up, eye), up: up, eye: eye }
+}
+
+/// Turns the part by a drag of `dx` radians to the right and `dy` down. The turn is about the screen's
+/// own axes, so the near surface follows the pointer from any angle.
+pub fn Camera.drag(c: Camera, dx: f64, dy: f64) -> Camera {
+    let (sx, cx) = std.f64.sin_cos(dx)
+    let (sy, cy) = std.f64.sin_cos(dy)
+    let right = mix(c.right, cx, c.eye, sx)
+    let eye = unit(mix(mix(c.eye, cx, c.right, -sx), cy, c.up, sy))
+    // Rebuild the other two from `eye`, so rounding never skews the axes over a long drag.
+    let square = unit(mix(right, 1.0, eye, -dot(right, eye)))
+    Camera { right: square, up: cross(eye, square), eye: eye }
+}
+
+/// Brightness of a surface facing `n`, for lights fixed to the viewer. The viewer's fragment shader
+/// uses the same numbers.
+pub fn view_light(n: Vec3, c: Camera) -> f64 {
+    let v = Vec3 { x: dot(n, c.right), y: dot(n, c.up), z: dot(n, c.eye) }
+    let key = std.f64.max(dot(v, unit(Vec3 { x: -0.45, y: 0.65, z: 0.62 })), 0.0)
+    let fill = std.f64.max(dot(v, unit(Vec3 { x: 0.8, y: -0.2, z: 0.5 })), 0.0)
+    0.36 + 0.62 * key + 0.18 * fill
+}

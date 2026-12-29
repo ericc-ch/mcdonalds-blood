@@ -1,4 +1,4 @@
-namespace cad3d
+namespace solid
 
 priv fn box_stl(cx: f64, cy: f64, cz: f64, h: f64) -> str {
     let s: [f64; 2] = [-h, h]

@@ -1,0 +1,7 @@
+/// 3D geometry shared by the browser viewer and the server's social preview images.
+Package {
+    name: "solid"
+    src: "."
+    caps: []
+    test_caps: []
+}

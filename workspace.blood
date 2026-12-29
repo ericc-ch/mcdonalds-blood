@@ -2,6 +2,7 @@ Workspace {
     members: [
         "vendor/web",
         "vendor/web_build",
+        "blood/solid",
         "blood/catalog",
         "blood/cad3d",
         "blood/ssg",
@@ -10,6 +11,7 @@ Workspace {
     default: [
         "vendor/web",
         "vendor/web_build",
+        "blood/solid",
         "blood/catalog",
         "blood/cad3d",
         "blood/ssg",
