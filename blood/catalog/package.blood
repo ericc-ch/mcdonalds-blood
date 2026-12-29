@@ -1,0 +1,10 @@
+/// Shared industrial catalog model, parametric SKU generator, in-memory index, and blood-web views.
+Package {
+    name: "catalog"
+    src: "."
+    deps: [
+        Dep { name: "web", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+}

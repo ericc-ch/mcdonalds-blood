@@ -1,0 +1,14 @@
+/// Native Blood HTTP server serving static blood-web HTML, parametric catalog filters, search, and bsqlite cart/orders.
+Package {
+    name: "server"
+    src: "."
+    entry: "server.main"
+    deps: [
+        Dep { name: "web", caps: [] }
+        Dep { name: "catalog", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    caps: [.Fs, .Net, .Clock, .Random, .Env, .Stdio, .Process, .Scheduler]
+    test_caps: []
+}

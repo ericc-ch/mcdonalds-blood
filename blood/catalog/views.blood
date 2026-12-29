@@ -1,0 +1,1644 @@
+/// Shared blood-web HTML views used by both the static site generator (blood/ssg)
+/// and the native Blood HTTP server (blood/server) for full pages and partial DOM swaps.
+namespace catalog
+
+pub struct PageMeta {
+    pub title: str
+    pub description: str
+    pub canonical_path: str
+    pub css_url: str
+    pub js_url: str
+    pub search_q: str
+    pub cart_count: u32
+    pub active_nav: str
+    pub user_name: str
+    pub shell_cached: bool
+}
+
+/// Renders one of the 48 hardware tiles from the single cached 8x6 raster sprite sheet (`/img/hardware-sprite.png`).
+pub fn draw_sprite_tile(sub_idx: u16, size_cls: str, label: str, mut v: web.View<web.NoMsg>) {
+    v.span { v =>
+        v.class("hw-sprite ${size_cls} hw-sprite--${sub_idx}")
+        v.attr("role", "img")
+        v.aria_label(label)
+    }
+}
+
+/// Builds a query URL for subcategory/search facet toggles while preserving all other active filters.
+pub fn build_filter_url(base_path: str, fq: FilterQuery, key: str, val: str, toggle_off: bool) -> str {
+    let q = fq.q
+    let cat = fq.cat_slug
+    let sys = fq.system
+    let mat = fq.material
+    let sz = fq.size
+    let sp = fq.spec_a
+    let fin = fq.finish
+    let stk = fq.in_stock_only
+    let srt = fq.sort
+    let pg = 1u32
+
+    if key == "cat" {
+        cat = if toggle_off { "" } else { val }
+    } else if key == "sys" {
+        sys = if toggle_off { "" } else { val }
+    } else if key == "mat" {
+        mat = if toggle_off { "" } else { val }
+    } else if key == "size" {
+        sz = if toggle_off { "" } else { val }
+    } else if key == "spec" {
+        sp = if toggle_off { "" } else { val }
+    } else if key == "fin" {
+        fin = if toggle_off { "" } else { val }
+    } else if key == "stock" {
+        stk = !toggle_off
+    } else if key == "sort" {
+        srt = val
+    } else if key == "page" {
+        pg = std.num.parse_u32(std.text.trim(val)) ?? 1u32
+    }
+
+    let out = base_path.clone()
+    if q != "" { std.url.push_query(mut out, "q", q) }
+    if cat != "" && base_path == "/s" { std.url.push_query(mut out, "cat", cat) }
+    if sys != "" { std.url.push_query(mut out, "sys", sys) }
+    if mat != "" { std.url.push_query(mut out, "mat", mat) }
+    if sz != "" { std.url.push_query(mut out, "size", sz) }
+    if sp != "" { std.url.push_query(mut out, "spec", sp) }
+    if fin != "" { std.url.push_query(mut out, "fin", fin) }
+    if stk { std.url.push_query(mut out, "stock", "1") }
+    if srt != "" && srt != "default" { std.url.push_query(mut out, "sort", srt) }
+    if pg > 1u32 { std.url.push_query(mut out, "page", "$pg") }
+    out
+}
+
+/// Shared 3-zone top bar contract: Brand wordmark — Search & 3 single-line nav links — Cart primary action.
+pub fn draw_header(meta: PageMeta, mut v: web.View<web.NoMsg>) {
+    v.header { v =>
+        v.class("topbar")
+        v.div { v =>
+            v.class("topbar__inner")
+            // Zone 1: Single-line brand wordmark
+            v.a("/") { v =>
+                v.class("brand")
+                v.text("McMaster-Blood")
+            }
+            // Zone 2: Integrated search + clean single-line navigation links
+            v.div { v =>
+                v.class("topbar__center")
+                v.form { v =>
+                    v.class("searchbar")
+                    v.attr("action", "/s")
+                    v.attr("method", "get")
+                    v.data("nav-form", "1")
+                    v.input { v =>
+                        v.type_attr("search")
+                        v.name_attr("q")
+                        v.id("global-search")
+                        v.attr("value", meta.search_q)
+                        v.placeholder("Search 1,000,000 parts — e.g. 91251A101, 1/4-20 stainless, M6, 608 bearing")
+                        v.attr("autocomplete", "off")
+                        v.attr("aria-autocomplete", "list")
+                        v.attr("aria-controls", "search-suggest")
+                        v.aria_label("Search catalog by part number, size, or material")
+                    }
+                    v.button { v =>
+                        v.type_attr("submit")
+                        v.class("searchbar__btn")
+                        v.text("Find")
+                    }
+                    v.div { v =>
+                        v.id("search-suggest")
+                        v.class("suggest-menu")
+                        v.attr("role", "listbox")
+                        v.attr("hidden", "hidden")
+                    }
+                }
+                v.nav { v =>
+                    v.class("topnav")
+                    v.aria_label("Primary navigation")
+                    v.a("/") { v =>
+                        v.class(if meta.active_nav == "catalog" { "topnav__link is-active" } else { "topnav__link" })
+                        v.text("Catalog")
+                    }
+                    v.a("/quick-order") { v =>
+                        v.class(if meta.active_nav == "quick-order" { "topnav__link is-active" } else { "topnav__link" })
+                        v.text("Quick Order")
+                    }
+                    v.a("/orders") { v =>
+                        v.class(if meta.active_nav == "orders" { "topnav__link is-active" } else { "topnav__link" })
+                        v.text("Orders")
+                    }
+                    v.a(if meta.user_name != "" { "/account" } else { "/login" }) { v =>
+                        v.id("header-auth-slot")
+                        v.class(if meta.active_nav == "account" { "topnav__link is-active" } else { "topnav__link" })
+                        v.text(if meta.user_name != "" { meta.user_name } else { "Sign In" })
+                    }
+                }
+            }
+            // Zone 3: Single primary action (Order / Cart)
+            v.a("/cart") { v =>
+                v.class("cart-cta")
+                v.id("header-cart-link")
+                v.span { v => v.text("Order") }
+                v.span { v =>
+                    v.class("cart-cta__count")
+                    v.id("header-cart-count")
+                    v.text("${meta.cart_count}")
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_footer(mut v: web.View<web.NoMsg>) {
+    v.footer { v =>
+        v.class("site-footer")
+        v.div { v =>
+            v.class("site-footer__inner")
+            v.div { v =>
+                v.class("site-footer__brand")
+                v.span { v => v.class("site-footer__title"); v.text("McMaster-Blood Industrial Supply") }
+                v.span { v => v.class("site-footer__sep"); v.aria_hidden(); v.text("·") }
+                v.span { v => v.text("1,000,000 in-stock mechanical, fluid, and electrical components") }
+            }
+            v.div { v =>
+                v.class("site-footer__links")
+                v.a("/") { v => v.text("All Products") }
+                v.a("/quick-order") { v => v.text("Bulk Quick Order") }
+                v.a("/cart") { v => v.text("Current Order") }
+                v.a("/orders") { v => v.text("Order History") }
+                v.a("/account") { v => v.text("Account") }
+            }
+        }
+    }
+}
+
+/// Wraps a `<main id="app-main">` content builder into a full `web.Document` for static SSG or full SSR.
+pub fn build_document(meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
+    let h = web.Head.new(meta.title)
+    h.description = meta.description.clone()
+    h.canonical = meta.canonical_path.clone()
+    h.theme_color = "#006837"
+    h.color_scheme = "light"
+    h.og.site_name = "McMaster-Blood Industrial Supply"
+    h.og.title = meta.title.clone()
+    h.og.description = meta.description.clone()
+    h.stylesheet(meta.css_url)
+    h.favicon_svg("/favicon.svg")
+    if meta.js_url != "" {
+        h.module_script(meta.js_url)
+    }
+
+    let v = web.View.new<web.NoMsg>()
+    draw_header(meta, mut v)
+    v.main_el { v =>
+        v.id("app-main")
+        v.data("title", meta.title)
+        if !meta.shell_cached {
+            v.data("cart-count", "${meta.cart_count}")
+            v.data("user", meta.user_name)
+        } else {
+            v.data("shell-cached", "1")
+        }
+        v.data("nav", meta.active_nav)
+        v.data("q", meta.search_q)
+        draw_main(mut v)
+    }
+    draw_footer(mut v)
+    web.Document.from_view(move h, v)
+}
+
+/// Renders ONLY the `<main id="app-main">` fragment for ultra-fast in-place DOM swaps (`?partial=1` or `X-Partial: 1`).
+pub fn render_partial_main(meta: PageMeta, draw_main: (mut web.View<web.NoMsg>) -> ()) -> str {
+    let v = web.View.new<web.NoMsg>()
+    v.main_el { v =>
+        v.id("app-main")
+        v.data("title", meta.title)
+        if !meta.shell_cached {
+            v.data("cart-count", "${meta.cart_count}")
+            v.data("user", meta.user_name)
+        } else {
+            v.data("shell-cached", "1")
+        }
+        v.data("nav", meta.active_nav)
+        v.data("q", meta.search_q)
+        draw_main(mut v)
+    }
+    v.render_html(web.HtmlMode.Static)
+}
+
+/// Static Home Page (`/`) — McMaster-Carr faithful layout with left sticky category directory + featured lines + full 12-category visual catalog.
+pub fn draw_home_main(idx: CatalogIndex, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("catalog-shell")
+        // Sticky left category directory rail
+        v.aside { v =>
+            v.class("cat-rail")
+            v.aria_label("Product categories")
+            v.h2 { v => v.class("rail-heading"); v.text("All Products") }
+            v.p { v => v.class("rail-meta"); v.text("${format_count(idx.sku_count())} parts · Same-day ship") }
+            v.ul { v =>
+                v.class("cat-rail__list")
+                for ci in 0u64..idx.cats.len() {
+                    let c = idx.cats[ci]
+                    let cnt = idx.cat_count(c.idx)
+                    v.li { v =>
+                        v.a("/c/${c.slug}") { v =>
+                            v.class("cat-rail__link")
+                            v.span { v => v.text(c.name) }
+                            v.span { v => v.class("cat-rail__count"); v.text(format_count(cnt)) }
+                        }
+                    }
+                }
+            }
+            v.div { v =>
+                v.class("rail-quickbox")
+                v.h3 { v => v.class("rail-quickbox__title"); v.text("Know your part numbers?") }
+                v.p { v => v.class("rail-quickbox__text"); v.text("Paste a CSV bill of materials or enter part numbers directly.") }
+                v.a("/quick-order") { v =>
+                    v.class("btn-secondary btn-full")
+                    v.text("Open Bulk Quick Order")
+                }
+            }
+        }
+
+        // Main catalog canvas
+        v.div { v =>
+            v.class("catalog-content")
+            // Concise industrial catalog masthead + instant unit/spec query shortcuts
+            v.section { v =>
+                v.class("catalog-intro")
+                v.div { v =>
+                    v.class("catalog-intro__head")
+                    v.h1 { v => v.class("page-title"); v.text("Industrial Hardware & Engineering Supply") }
+                    v.p { v => v.class("page-lead"); v.text("Parametric selection across 12 product families and 48 technical lines. 96% of SKUs ship same day with 2D technical drawings.") }
+                }
+                v.div { v =>
+                    v.class("quick-queries")
+                    v.span { v => v.class("quick-queries__label"); v.text("Common searches:") }
+                    v.a("/s?q=1%2F4-20+stainless") { v => v.class("quick-query-btn"); v.text("1/4\"-20 Stainless") }
+                    v.a("/s?q=M6+socket+head") { v => v.class("quick-query-btn"); v.text("M6 Socket Head") }
+                    v.a("/s?q=608+bearing") { v => v.class("quick-query-btn"); v.text("608 Ball Bearings") }
+                    v.a("/s?q=1%2F2+NPT+brass") { v => v.class("quick-query-btn"); v.text("1/2\" NPT Brass") }
+                    v.a("/s?q=Viton+o-ring") { v => v.class("quick-query-btn"); v.text("Viton O-Rings") }
+                    v.a("/p/91251A101") { v => v.class("quick-query-btn"); v.text("Part #91251A101") }
+                }
+            }
+
+            // 4 Featured Studio-Photographed Product Lines (uses the 4 generated catalog images)
+            v.section { v =>
+                v.class("featured-strip")
+                v.div { v =>
+                    v.class("section-head")
+                    v.h2 { v => v.class("section-title"); v.text("Core Engineering Lines") }
+                    v.span { v => v.class("section-meta"); v.text("333,344 SKUs · Inch & Metric") }
+                }
+                v.div { v =>
+                    v.class("photo-grid")
+                    for ci in 0u64..4u64 {
+                        let c = idx.cats[ci]
+                        let cnt = idx.cat_count(c.idx)
+                        v.a("/c/${c.slug}") { v =>
+                            v.class("photo-card")
+                            v.data("prefetch-img", c.photo_url)
+                            v.div { v =>
+                                v.class("photo-card__media")
+                                v.img(c.photo_url, "${c.name} studio catalog photography") { v =>
+                                    v.attr("width", "600")
+                                    v.attr("height", "448")
+                                    v.attr("loading", "eager")
+                                    v.attr("decoding", "async")
+                                    v.attr("referrerpolicy", "no-referrer")
+                                }
+                            }
+                            v.div { v =>
+                                v.class("photo-card__body")
+                                v.div { v =>
+                                    v.class("photo-card__top")
+                                    v.h3 { v => v.class("photo-card__title"); v.text(c.name) }
+                                    v.span { v => v.class("photo-card__count"); v.text("${format_count(cnt)} parts") }
+                                }
+                                v.p { v => v.class("photo-card__desc"); v.text(c.summary) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Complete 12-Category McMaster-Style Directory with Subcategory CAD Thumbnails
+            v.section { v =>
+                v.class("directory-section")
+                v.div { v =>
+                    v.class("section-head")
+                    v.h2 { v => v.class("section-title"); v.text("Complete Product Directory") }
+                    v.span { v => v.class("section-meta"); v.text("12 categories · 48 parametric tables") }
+                }
+                v.div { v =>
+                    v.class("dir-grid")
+                    for ci in 0u64..idx.cats.len() {
+                        let c = idx.cats[ci]
+                        let sub_ids = idx.subs_for_cat(c.idx)
+                        v.div { v =>
+                            v.class("dir-group")
+                            v.div { v =>
+                                v.class("dir-group__head")
+                                v.a("/c/${c.slug}") { v =>
+                                    v.class("dir-group__title")
+                                    v.text(c.name)
+                                }
+                                v.span { v => v.class("dir-group__meta"); v.text("${format_count(idx.cat_count(c.idx))} SKUs") }
+                            }
+                            v.div { v =>
+                                v.class("sub-tiles")
+                                for si in 0u64..sub_ids.len() {
+                                    let sub = idx.subs[sub_ids[si].to_u64()]
+                                    v.a("/c/${c.slug}/${sub.slug}") { v =>
+                                        v.class("sub-tile")
+                                        v.div { v =>
+                                            v.class("sub-tile__icon")
+                                            draw_sprite_tile(sub.idx, "hw-sprite--sm", sub.name, mut v)
+                                        }
+                                        v.div { v =>
+                                            v.class("sub-tile__info")
+                                            v.span { v => v.class("sub-tile__name"); v.text(sub.name) }
+                                            v.span { v => v.class("sub-tile__meta"); v.text("${format_count(idx.sub_count(sub.idx))} items") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Static Category Hub Page (`/c/{cat}`) — built statically by `blood-web` SSG!
+pub fn draw_category_hub_main(idx: CatalogIndex, cat: Category, mut v: web.View<web.NoMsg>) {
+    let sub_ids = idx.subs_for_cat(cat.idx)
+    v.div { v =>
+        v.class("catalog-shell")
+        // Left category rail with active category highlighted
+        v.aside { v =>
+            v.class("cat-rail")
+            v.aria_label("Product categories")
+            v.h2 { v => v.class("rail-heading"); v.text("All Products") }
+            v.ul { v =>
+                v.class("cat-rail__list")
+                for ci in 0u64..idx.cats.len() {
+                    let c = idx.cats[ci]
+                    let active = c.idx == cat.idx
+                    v.li { v =>
+                        v.a("/c/${c.slug}") { v =>
+                            v.class(if active { "cat-rail__link is-active" } else { "cat-rail__link" })
+                            v.span { v => v.text(c.name) }
+                            v.span { v => v.class("cat-rail__count"); v.text(format_count(idx.cat_count(c.idx))) }
+                        }
+                    }
+                }
+            }
+        }
+
+        v.div { v =>
+            v.class("catalog-content")
+            v.nav { v =>
+                v.class("breadcrumbs")
+                v.aria_label("Breadcrumb")
+                v.a("/") { v => v.text("All Products") }
+                v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+                v.span { v => v.class("crumb-cur"); v.text(cat.name) }
+            }
+
+            v.div { v =>
+                v.class("hub-hero")
+                v.div { v =>
+                    v.class("hub-hero__text")
+                    v.h1 { v => v.class("page-title"); v.text(cat.name) }
+                    v.p { v => v.class("page-lead"); v.text(cat.summary) }
+                    v.div { v =>
+                        v.class("hub-stats")
+                        v.span { v => v.text("${format_count(idx.cat_count(cat.idx))} in-catalog SKUs") }
+                        v.span { v => v.aria_hidden(); v.text("·") }
+                        v.span { v => v.text("${sub_ids.len()} parametric specification tables") }
+                        v.span { v => v.aria_hidden(); v.text("·") }
+                        v.span { v => v.text("Inch & Metric standards") }
+                    }
+                    v.div { v =>
+                        v.class("hub-actions")
+                        v.a("/s?cat=${cat.slug}") { v =>
+                            v.class("btn-primary")
+                            v.text("Browse All ${cat.short_name}")
+                        }
+                        v.a("/s?cat=${cat.slug}&sys=Inch") { v =>
+                            v.class("btn-secondary")
+                            v.text("Inch Only")
+                        }
+                        v.a("/s?cat=${cat.slug}&sys=Metric") { v =>
+                            v.class("btn-secondary")
+                            v.text("Metric Only")
+                        }
+                    }
+                }
+                if cat.photo_url != "" {
+                    v.div { v =>
+                        v.class("hub-hero__photo")
+                        v.img(cat.photo_url, "${cat.name} catalog showcase") { v =>
+                            v.attr("width", "600")
+                            v.attr("height", "448")
+                            v.attr("decoding", "async")
+                            v.attr("referrerpolicy", "no-referrer")
+                        }
+                    }
+                } else {
+                    v.div { v =>
+                        v.class("hub-hero__diagram")
+                        draw_tech_icon(cat.drawing_kind, "hub-svg", mut v)
+                    }
+                }
+            }
+
+            v.div { v =>
+                v.class("hub-sub-grid")
+                for si in 0u64..sub_ids.len() {
+                    let sub = idx.subs[sub_ids[si].to_u64()]
+                    let min_price = idx.sub_min_price[sub.idx.to_u64()]
+                    v.a("/c/${cat.slug}/${sub.slug}") { v =>
+                        v.class("hub-sub-card")
+                        v.div { v =>
+                            v.class("hub-sub-card__top")
+                            v.div { v =>
+                                v.class("hub-sub-card__icon")
+                                draw_sprite_tile(sub.idx, "hw-sprite--md", sub.name, mut v)
+                            }
+                            v.div { v =>
+                                v.h2 { v => v.class("hub-sub-card__title"); v.text(sub.name) }
+                                v.p { v => v.class("hub-sub-card__tag"); v.text(sub.tagline) }
+                            }
+                        }
+                        v.div { v =>
+                            v.class("hub-sub-card__specs")
+                            v.span { v => v.text("${format_count(idx.sub_count(sub.idx))} SKUs") }
+                            v.span { v => v.aria_hidden(); v.text("·") }
+                            v.span { v => v.text("From ${format_price(min_price)}") }
+                            v.span { v => v.aria_hidden(); v.text("·") }
+                            v.span { v => v.text("Filter by ${sub.size_label}, Material, ${sub.spec_a_label}") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders the McMaster-style live facet sidebar with explicit zero-count disabled states.
+priv fn draw_facet_rail(base_path: str, fq: FilterQuery, res: FilterResult, mut v: web.View<web.NoMsg>) {
+    let has_any = fq.system != "" || fq.material != "" || fq.size != "" || fq.spec_a != "" || fq.finish != "" || fq.in_stock_only || (base_path == "/s" && fq.cat_slug != "")
+    v.aside { v =>
+        v.class("facet-rail")
+        v.id("facet-rail")
+        v.aria_label("Parametric specification filters")
+        v.div { v =>
+            v.class("facet-rail__head")
+            v.h2 { v => v.class("rail-heading"); v.text("Filter Specifications") }
+            if has_any {
+                let clear_url = base_path.clone()
+                if fq.q != "" { std.url.push_query(mut clear_url, "q", fq.q) }
+                v.a(clear_url) { v =>
+                    v.class("facet-clear")
+                    v.text("Clear all")
+                }
+            }
+        }
+
+        for gi in 0u64..res.facets.len() {
+            let g = res.facets[gi]
+            v.div { v =>
+                v.class("facet-group")
+                v.h3 { v => v.class("facet-group__title"); v.text(g.title) }
+                v.ul { v =>
+                    v.class("facet-list")
+                    for oi in 0u64..g.options.len() {
+                        let opt = g.options[oi]
+                        let is_zero = opt.count == 0u32 && !opt.active
+                        v.li { v =>
+                            if is_zero {
+                                // Zero-count state: stays visible in order, visually dimmed & non-navigable
+                                v.span { v =>
+                                    v.class("facet-item facet-item--zero")
+                                    v.aria("disabled", "true")
+                                    v.span { v => v.class("facet-item__box"); v.text("") }
+                                    v.span { v => v.class("facet-item__label"); v.text(opt.label) }
+                                    v.span { v => v.class("facet-item__count"); v.text("0") }
+                                }
+                            } else {
+                                let href = build_filter_url(base_path, fq, g.key, opt.value, opt.active)
+                                v.a(href) { v =>
+                                    v.class(if opt.active { "facet-item is-active" } else { "facet-item" })
+                                    v.data("preserve-rail", "1")
+                                    v.span { v =>
+                                        v.class("facet-item__box")
+                                        v.text(if opt.active { "✓" } else { "" })
+                                    }
+                                    v.span { v => v.class("facet-item__label"); v.text(opt.label) }
+                                    v.span { v => v.class("facet-item__count"); v.text(format_count(opt.count)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders active filter summary bar + sort toolbar + dense engineering spec table + pagination.
+priv fn draw_spec_table_area(
+    idx: CatalogIndex,
+    base_path: str,
+    fq: FilterQuery,
+    res: FilterResult,
+    sub_opt: Option<Subcategory>,
+    heading: str,
+    subtitle: str,
+    mut v: web.View<web.NoMsg>,
+) {
+    v.div { v =>
+        v.class("table-workspace")
+
+        // Header + match count + sort controls
+        v.div { v =>
+            v.class("table-head")
+            v.div { v =>
+                v.h1 { v => v.class("page-title"); v.text(heading) }
+                v.p { v => v.class("page-lead"); v.text(subtitle) }
+            }
+            v.div { v =>
+                v.class("table-controls")
+                let start_n = if res.total_matches == 0u32 { 0u32 } else { (res.page - 1u32) * res.page_size + 1u32 }
+                let end_n = start_n + (res.sku_indices.len().to_u32()) - (if res.total_matches == 0u32 { 0u32 } else { 1u32 })
+                v.span { v =>
+                    v.class("match-summary")
+                    v.text("Showing ${start_n}–${end_n} of ${format_count(res.total_matches)} SKUs")
+                }
+                v.div { v =>
+                    v.class("sort-strip")
+                    v.span { v => v.class("sort-strip__label"); v.text("Sort:") }
+                    draw_sort_link(base_path, fq, "default", "Part #", mut v)
+                    draw_sort_link(base_path, fq, "size_asc", "Size ↑", mut v)
+                    draw_sort_link(base_path, fq, "len_asc", "Length ↑", mut v)
+                    draw_sort_link(base_path, fq, "price_asc", "Price ↑", mut v)
+                    draw_sort_link(base_path, fq, "price_desc", "Price ↓", mut v)
+                }
+            }
+        }
+
+        // Exact part number jump banner (for part-number search!)
+        if res.exact_part_idx is .Some(ei) {
+            let es = idx.get_sku(ei)
+            let esub = idx.subs[es.sub_idx.to_u64()]
+            v.div { v =>
+                v.class("exact-match-bar")
+                v.div { v =>
+                    v.class("exact-match-bar__left")
+                    draw_sprite_tile(esub.idx, "hw-sprite--sm", esub.name, mut v)
+                    v.div { v =>
+                        v.span { v => v.class("exact-match-bar__kicker"); v.text("Exact Part Number Match") }
+                        v.a("/p/${es.part_number}") { v =>
+                            v.class("exact-match-bar__title")
+                            v.text("${es.part_number} — ${es.title}")
+                        }
+                    }
+                }
+                v.div { v =>
+                    v.class("exact-match-bar__right")
+                    v.span { v => v.class("price-num"); v.text("${format_price(es.price_cents)} / pk of ${es.pack_qty}") }
+                    v.a("/p/${es.part_number}") { v => v.class("btn-primary"); v.text("View Spec Sheet") }
+                }
+            }
+        }
+
+        // Unit-aware search equivalence notice
+        if res.parsed_hint != "" {
+            v.div { v =>
+                v.class("unit-notice")
+                v.text("Unit-aware match active: matching dimensions equivalent to ${res.parsed_hint}")
+            }
+        }
+
+        // Active filter remove links (clean interactive buttons, zero static pills)
+        let has_active = fq.system != "" || fq.material != "" || fq.size != "" || fq.spec_a != "" || fq.finish != "" || fq.in_stock_only || (base_path == "/s" && fq.cat_slug != "")
+        if has_active {
+            v.div { v =>
+                v.class("active-filters")
+                v.span { v => v.class("active-filters__label"); v.text("Active:") }
+                if base_path == "/s" && fq.cat_slug != "" {
+                    draw_remove_filter(base_path, fq, "cat", "Category: ${fq.cat_slug}", mut v)
+                }
+                if fq.system != "" {
+                    draw_remove_filter(base_path, fq, "sys", "System: ${fq.system}", mut v)
+                }
+                if fq.material != "" {
+                    draw_remove_filter(base_path, fq, "mat", "Material: ${fq.material}", mut v)
+                }
+                if fq.size != "" {
+                    draw_remove_filter(base_path, fq, "size", "Size: ${fq.size}", mut v)
+                }
+                if fq.spec_a != "" {
+                    draw_remove_filter(base_path, fq, "spec", "Spec: ${fq.spec_a}", mut v)
+                }
+                if fq.finish != "" {
+                    draw_remove_filter(base_path, fq, "fin", "Finish: ${fq.finish}", mut v)
+                }
+                if fq.in_stock_only {
+                    draw_remove_filter(base_path, fq, "stock", "Ships Today", mut v)
+                }
+            }
+        }
+
+        // Dense engineering spec table
+        if res.sku_indices.is_empty() {
+            v.div { v =>
+                v.class("empty-state")
+                v.h3 { v => v.text("No matching parts found") }
+                v.p { v => v.text("Try removing one of the active specification filters or searching by a broader thread size, material, or part number prefix.") }
+                v.a(base_path) { v => v.class("btn-primary"); v.text("Reset Filters") }
+            }
+        } else {
+            let col_size = match sub_opt { .Some(s) => s.size_label, .None => "Size / Thread" }
+            let col_len = match sub_opt { .Some(s) => s.length_label, .None => "Length / Spec" }
+            let col_spa = match sub_opt { .Some(s) => s.spec_a_label, .None => "Style / Spec" }
+            let col_spb = match sub_opt { .Some(s) => s.spec_b_label, .None => "Rating / Grade" }
+
+            v.div { v =>
+                v.class("spec-table-wrap")
+                v.table { v =>
+                    v.class("spec-table")
+                    v.thead { v =>
+                        v.tr { v =>
+                            v.th { v => v.class("col-part"); v.text("Part #") }
+                            v.th { v => v.text(col_size) }
+                            v.th { v => v.text(col_len) }
+                            v.th { v => v.text("Material") }
+                            v.th { v => v.text(col_spa) }
+                            v.th { v => v.text("Finish") }
+                            v.th { v => v.text(col_spb) }
+                            v.th { v => v.class("num-col"); v.text("Pkg Qty") }
+                            v.th { v => v.class("num-col"); v.text("Price") }
+                            v.th { v => v.class("col-order"); v.text("Order") }
+                        }
+                    }
+                    v.tbody { v =>
+                        for ri in 0u64..res.sku_indices.len() {
+                            let s = idx.get_sku(res.sku_indices[ri])
+                            v.tr { v =>
+                                v.class("spec-row")
+                                v.td { v =>
+                                    v.class("col-part")
+                                    v.a("/p/${s.part_number}") { v =>
+                                        v.class("part-link")
+                                        v.text(s.part_number)
+                                    }
+                                    if !s.in_stock {
+                                        v.span { v => v.class("lead-note"); v.text("2-day") }
+                                    }
+                                }
+                                v.td { v => v.class("mono-cell"); v.text(s.size_label) }
+                                v.td { v => v.class("mono-cell"); v.text(s.length_label) }
+                                v.td { v => v.text(s.material) }
+                                v.td { v => v.text(s.spec_a) }
+                                v.td { v => v.class("muted-cell"); v.text(s.finish) }
+                                v.td { v => v.class("muted-cell"); v.text(s.spec_b) }
+                                v.td { v => v.class("num-col mono-cell"); v.text("${s.pack_qty}") }
+                                v.td { v =>
+                                    v.class("num-col price-cell")
+                                    v.text(format_price(s.price_cents))
+                                }
+                                v.td { v =>
+                                    v.class("col-order")
+                                    v.form { v =>
+                                        v.class("row-add-form")
+                                        v.attr("action", "/cart/add")
+                                        v.attr("method", "post")
+                                        v.data("cart-add", "1")
+                                        v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", s.part_number) }
+                                        v.input { v =>
+                                            v.type_attr("number")
+                                            v.name_attr("qty")
+                                            v.attr("value", "1")
+                                            v.attr("min", "1")
+                                            v.attr("max", "999")
+                                            v.class("row-qty-input")
+                                            v.aria_label("Quantity for ${s.part_number}")
+                                        }
+                                        v.button { v =>
+                                            v.type_attr("submit")
+                                            v.class("row-add-btn")
+                                            v.text("Add")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pagination strip
+            if res.total_pages > 1u32 {
+                v.nav { v =>
+                    v.class("pagination")
+                    v.aria_label("Results pages")
+                    if res.page > 1u32 {
+                        let prev = res.page - 1u32
+                        v.a(build_filter_url(base_path, fq, "page", "${prev}", false)) { v =>
+                            v.class("page-btn")
+                            v.text("← Previous")
+                        }
+                    }
+                    v.span { v => v.class("page-info"); v.text("Page ${res.page} of ${res.total_pages}") }
+                    if res.page < res.total_pages {
+                        let nxt = res.page + 1u32
+                        v.a(build_filter_url(base_path, fq, "page", "${nxt}", false)) { v =>
+                            v.class("page-btn")
+                            v.text("Next →")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_sort_link(base_path: str, fq: FilterQuery, mode: str, label: str, mut v: web.View<web.NoMsg>) {
+    let active = (fq.sort == mode) || (mode == "default" && (fq.sort == "" || fq.sort == "default"))
+    v.a(build_filter_url(base_path, fq, "sort", mode, false)) { v =>
+        v.class(if active { "sort-btn is-active" } else { "sort-btn" })
+        v.text(label)
+    }
+}
+
+priv fn draw_remove_filter(base_path: str, fq: FilterQuery, key: str, label: str, mut v: web.View<web.NoMsg>) {
+    v.a(build_filter_url(base_path, fq, key, "", true)) { v =>
+        v.class("active-filter-btn")
+        v.text("${label} ×")
+    }
+}
+
+/// Dynamic Subcategory Page (`/c/{cat}/{sub}`) — Live facet rail + dense parametric spec table.
+pub fn draw_subcategory_main(idx: CatalogIndex, cat: Category, sub: Subcategory, fq: FilterQuery, res: FilterResult, mut v: web.View<web.NoMsg>) {
+    let base_path = "/c/${cat.slug}/${sub.slug}"
+    v.div { v =>
+        v.class("catalog-shell")
+        draw_facet_rail(base_path, fq, res, mut v)
+        v.div { v =>
+            v.class("catalog-content")
+            v.nav { v =>
+                v.class("breadcrumbs")
+                v.aria_label("Breadcrumb")
+                v.a("/") { v => v.text("All Products") }
+                v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+                v.a("/c/${cat.slug}") { v => v.text(cat.name) }
+                v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+                v.span { v => v.class("crumb-cur"); v.text(sub.name) }
+            }
+            draw_spec_table_area(idx, base_path, fq, res, Option<Subcategory>.Some(sub.clone()), sub.name, sub.tagline, mut v)
+        }
+    }
+}
+
+/// Dynamic Search Results Page (`/s?q=...`) — Part-number & unit-aware search + live facet rail.
+pub fn draw_search_main(idx: CatalogIndex, fq: FilterQuery, res: FilterResult, mut v: web.View<web.NoMsg>) {
+    let heading = if fq.q != "" { "Search Results for \"${fq.q}\"" } else { "All Catalog Products" }
+    let subtitle = if fq.q != "" {
+        "Filtered across ${format_count(idx.sku_count())} SKUs with part-number and inch/metric unit matching."
+    } else {
+        "Browse and filter all ${format_count(idx.sku_count())} industrial SKUs across 12 categories."
+    }
+    v.div { v =>
+        v.class("catalog-shell")
+        draw_facet_rail("/s", fq, res, mut v)
+        v.div { v =>
+            v.class("catalog-content")
+            v.nav { v =>
+                v.class("breadcrumbs")
+                v.aria_label("Breadcrumb")
+                v.a("/") { v => v.text("All Products") }
+                v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+                v.span { v => v.class("crumb-cur"); v.text("Search") }
+            }
+            draw_spec_table_area(idx, "/s", fq, res, Option<Subcategory>.None, heading, subtitle, mut v)
+        }
+    }
+}
+
+/// Dynamic Product Detail Page (`/p/{part}`) — Technical CAD schematic + full spec sheet + contiguous purchase module + compatible parts.
+pub fn draw_pdp_main(idx: CatalogIndex, s: Sku, related: [u32], mut v: web.View<web.NoMsg>) {
+    let cat = idx.cats[s.cat_idx.to_u64()]
+    let sub = idx.subs[s.sub_idx.to_u64()]
+    let tier5 = (s.price_cents * 92u32) / 100u32
+    let tier10 = (s.price_cents * 85u32) / 100u32
+
+    v.div { v =>
+        v.class("pdp-wrap")
+        v.nav { v =>
+            v.class("breadcrumbs")
+            v.aria_label("Breadcrumb")
+            v.a("/") { v => v.text("All Products") }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.a("/c/${cat.slug}") { v => v.text(cat.name) }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.a("/c/${cat.slug}/${sub.slug}") { v => v.text(sub.name) }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.span { v => v.class("crumb-cur"); v.text(s.part_number) }
+        }
+
+        v.div { v =>
+            v.class("pdp-grid")
+            // Left: Title + CAD Drawing + Engineering Specifications Table
+            v.div { v =>
+                v.class("pdp-left")
+                v.div { v =>
+                    v.class("pdp-header")
+                    v.span { v => v.class("pdp-part-no"); v.text("McMaster-Blood Part # ${s.part_number}") }
+                    v.h1 { v => v.class("pdp-title"); v.text(s.title) }
+                    v.div { v =>
+                        v.class("pdp-meta-line")
+                        v.span { v => v.text(cat.name) }
+                        v.span { v => v.aria_hidden(); v.text("·") }
+                        v.span { v => v.text(sub.name) }
+                        v.span { v => v.aria_hidden(); v.text("·") }
+                        v.span { v => v.text("${s.system} Standard") }
+                        if s.cad_available {
+                            v.span { v => v.aria_hidden(); v.text("·") }
+                            v.span { v => v.text("STEP / 2D PDF CAD Ready") }
+                        }
+                    }
+                }
+
+                draw_cad_schematic(s, sub, mut v)
+
+                v.div { v =>
+                    v.class("spec-sheet")
+                    v.h2 { v => v.class("section-title"); v.text("Engineering Specifications") }
+                    v.table { v =>
+                        v.class("kv-table")
+                        v.tbody { v =>
+                            draw_kv_row("Part Number", s.part_number, true, mut v)
+                            draw_kv_row("System of Measurement", s.system, false, mut v)
+                            draw_kv_row(sub.size_label, s.size_label, true, mut v)
+                            draw_kv_row(sub.length_label, s.length_label, true, mut v)
+                            draw_kv_row("Material", s.material, false, mut v)
+                            draw_kv_row("Finish / Surface Treatment", s.finish, false, mut v)
+                            draw_kv_row(sub.spec_a_label, s.spec_a, false, mut v)
+                            draw_kv_row(sub.spec_b_label, s.spec_b, false, mut v)
+                            draw_kv_row("Package Quantity", "${s.pack_qty} per pack", true, mut v)
+                            draw_kv_row("RoHS Compliance", "RoHS 3 (2015/863/EU) Compliant", false, mut v)
+                            draw_kv_row("CAD Drawings", if s.cad_available { "3D STEP, IGES, SolidWorks, 2D PDF" } else { "2D Dimension Sheet" }, false, mut v)
+                        }
+                    }
+                }
+            }
+
+            // Right: Contiguous Purchase Module
+            v.aside { v =>
+                v.class("pdp-buy-card")
+                v.div { v =>
+                    v.class("buy-price-row")
+                    v.span { v => v.class("buy-price"); v.text(format_price(s.price_cents)) }
+                    v.span { v => v.class("buy-per"); v.text("per pack of ${s.pack_qty}") }
+                }
+                if s.pack_qty > 1u32 {
+                    v.p { v => v.class("buy-each"); v.text("${format_unit_price(s.price_cents, s.pack_qty)} each") }
+                }
+                v.div { v =>
+                    v.class(if s.in_stock { "stock-line stock-line--ok" } else { "stock-line stock-line--lead" })
+                    v.text(if s.in_stock { "In Stock — Ships today for orders before 6:00 PM" } else { "Ships in 2 business days from regional depot" })
+                }
+
+                v.form { v =>
+                    v.class("buy-form")
+                    v.attr("action", "/cart/add")
+                    v.attr("method", "post")
+                    v.data("cart-add", "1")
+                    v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", s.part_number) }
+                    v.div { v =>
+                        v.class("buy-form__row")
+                        v.label { v =>
+                            v.attr("for", "pdp-qty")
+                            v.class("buy-form__label")
+                            v.text("Packs")
+                        }
+                        v.input { v =>
+                            v.id("pdp-qty")
+                            v.type_attr("number")
+                            v.name_attr("qty")
+                            v.attr("value", "1")
+                            v.attr("min", "1")
+                            v.attr("max", "9999")
+                            v.class("buy-qty-input")
+                        }
+                        v.button { v =>
+                            v.type_attr("submit")
+                            v.class("btn-primary btn-grow")
+                            v.text("Add to Order")
+                        }
+                    }
+                }
+
+                v.div { v =>
+                    v.class("volume-box")
+                    v.h3 { v => v.class("volume-box__title"); v.text("Volume Pricing") }
+                    v.table { v =>
+                        v.class("vol-table")
+                        v.tbody { v =>
+                            v.tr { v =>
+                                v.td { v => v.text("1–4 packs") }
+                                v.td { v => v.class("num-col mono-cell"); v.text(format_price(s.price_cents)) }
+                            }
+                            v.tr { v =>
+                                v.td { v => v.text("5–9 packs (-8%)") }
+                                v.td { v => v.class("num-col mono-cell"); v.text(format_price(tier5)) }
+                            }
+                            v.tr { v =>
+                                v.td { v => v.text("10+ packs (-15%)") }
+                                v.td { v => v.class("num-col mono-cell"); v.text(format_price(tier10)) }
+                            }
+                        }
+                    }
+                }
+
+                v.div { v =>
+                    v.class("pdp-links")
+                    let compare_url = "/c/${cat.slug}/${sub.slug}"
+                    std.url.push_query(mut compare_url, "size", s.size_label)
+                    v.a(compare_url) { v =>
+                        v.class("btn-secondary btn-full")
+                        v.text("Compare all ${s.size_label} ${sub.name}")
+                    }
+                    let qo_url = "/quick-order"
+                    std.url.push_query(mut qo_url, "prefill", s.part_number)
+                    v.a(qo_url) { v =>
+                        v.class("btn-ghost btn-full")
+                        v.text("Open in Bulk Quick Order")
+                    }
+                }
+            }
+        }
+
+        // Compatible & Related Parts
+        if !related.is_empty() {
+            v.section { v =>
+                v.class("related-section")
+                v.h2 { v => v.class("section-title"); v.text("Compatible & Related Hardware") }
+                v.div { v =>
+                    v.class("related-grid")
+                    for i in 0u64..related.len() {
+                        let rs = idx.get_sku(related[i])
+                        let rsub = idx.subs[rs.sub_idx.to_u64()]
+                        v.a("/p/${rs.part_number}") { v =>
+                            v.class("related-card")
+                            draw_sprite_tile(rsub.idx, "hw-sprite--sm", rsub.name, mut v)
+                            v.div { v =>
+                                v.class("related-card__body")
+                                v.span { v => v.class("part-link"); v.text(rs.part_number) }
+                                v.span { v => v.class("related-card__name"); v.text(rs.title) }
+                                v.span { v => v.class("related-card__price"); v.text("${format_price(rs.price_cents)} · pk of ${rs.pack_qty}") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_kv_row(k: str, val: str, is_mono: bool, mut v: web.View<web.NoMsg>) {
+    v.tr { v =>
+        v.th { v => v.text(k) }
+        v.td { v =>
+            if is_mono { v.class("mono-cell") }
+            v.text(val)
+        }
+    }
+}
+
+/// Bulk Quick Order Page (`/quick-order`) — multi-row entry + paste-from-BOM/CSV batch parser.
+pub fn draw_quick_order_main(report_opt: Option<QuickOrderReport>, prefill_part: str, mut v: web.View<web.NoMsg>) {
+    let sample_bom = "91251A101, 2\n90592A101, 2\n92141A101, 4\n60355K107, 1\n50785K104, 3"
+    let default_text = if prefill_part != "" { "${prefill_part}, 1" } else { "" }
+
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.nav { v =>
+            v.class("breadcrumbs")
+            v.aria_label("Breadcrumb")
+            v.a("/") { v => v.text("All Products") }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.span { v => v.class("crumb-cur"); v.text("Bulk Quick Order") }
+        }
+        v.h1 { v => v.class("page-title"); v.text("Bulk Quick Order & BOM Import") }
+        v.p { v => v.class("page-lead"); v.text("Enter part numbers directly or paste lines from a spreadsheet (Part Number, Qty). Valid items are added straight to your persistent order.") }
+
+        if report_opt is .Some(rep) {
+            v.div { v =>
+                v.class(if rep.missing_parts.is_empty() { "alert-box alert-box--ok" } else { "alert-box alert-box--warn" })
+                v.p { v =>
+                    v.class("alert-box__title")
+                    v.text("Added ${rep.added_count} line item(s) to your order.")
+                }
+                if !rep.missing_parts.is_empty() {
+                    let bad = std.bytes.Bytes.new()
+                    for i in 0u64..rep.missing_parts.len() {
+                        if i > 0u64 { bad.push_str(", ") }
+                        bad.push_str(rep.missing_parts[i])
+                    }
+                    v.p { v => v.text("Unrecognized part numbers skipped: ${std.text.from_utf8_lossy(bad.view_of())}") }
+                }
+                v.a("/cart") { v => v.class("btn-primary"); v.text("Review Order & Checkout →") }
+            }
+        }
+
+        v.div { v =>
+            v.class("quick-grid")
+            // Left: Paste BOM / CSV textarea
+            v.section { v =>
+                v.class("panel-box")
+                v.h2 { v => v.class("section-title"); v.text("Paste Bill of Materials (CSV / Tab / Space)") }
+                v.p { v => v.class("muted-copy"); v.text("One part per line, e.g. 91251A101, 5 or 60355K107 2.") }
+                v.form { v =>
+                    v.attr("action", "/quick-order")
+                    v.attr("method", "post")
+                    v.textarea { v =>
+                        v.name_attr("bom")
+                        v.id("bom-textarea")
+                        v.attr("rows", "9")
+                        v.placeholder(sample_bom)
+                        v.class("bom-textarea")
+                        v.text(default_text)
+                    }
+                    v.div { v =>
+                        v.class("form-actions")
+                        v.button { v => v.type_attr("submit"); v.class("btn-primary"); v.text("Add All to Order") }
+                        v.button { v =>
+                            v.type_attr("button")
+                            v.class("btn-secondary")
+                            v.data("fill-sample", sample_bom)
+                            v.text("Load Sample 5-Part BOM")
+                        }
+                    }
+                }
+            }
+
+            // Right: Structured row entry
+            v.section { v =>
+                v.class("panel-box")
+                v.h2 { v => v.class("section-title"); v.text("Line-by-Line Entry") }
+                v.p { v => v.class("muted-copy"); v.text("Fast keyboard tab entry for up to 6 lines at once.") }
+                v.form { v =>
+                    v.attr("action", "/quick-order")
+                    v.attr("method", "post")
+                    v.div { v =>
+                        v.class("qo-rows")
+                        for i in 1u32..7u32 {
+                            let val_p = if i == 1u32 { prefill_part } else { "" }
+                            v.div { v =>
+                                v.class("qo-row")
+                                v.input { v =>
+                                    v.type_attr("text")
+                                    v.name_attr("p${i}")
+                                    v.attr("value", val_p)
+                                    v.placeholder("Part # (e.g. 91251A10${i})")
+                                    v.class("qo-part-input")
+                                }
+                                v.input { v =>
+                                    v.type_attr("number")
+                                    v.name_attr("q${i}")
+                                    v.attr("value", "1")
+                                    v.attr("min", "1")
+                                    v.attr("max", "999")
+                                    v.class("qo-qty-input")
+                                }
+                            }
+                        }
+                    }
+                    v.div { v =>
+                        v.class("form-actions")
+                        v.button { v => v.type_attr("submit"); v.class("btn-primary"); v.text("Add Lines to Order") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Persistent Cart & Mock Checkout Page (`/cart`) backed by `bsqlite`.
+pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>) {
+    let subtotal: u32 = 0u32
+    let total_packs: u32 = 0u32
+    for i in 0u64..lines.len() {
+        subtotal = subtotal + lines[i].line_total_cents
+        total_packs = total_packs + lines[i].qty
+    }
+    let shipping: u32 = if subtotal == 0u32 || subtotal >= 15000u32 { 0u32 } else { 995u32 }
+    let tax: u32 = (subtotal * 7u32) / 100u32
+    let grand_total: u32 = subtotal + shipping + tax
+
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.nav { v =>
+            v.class("breadcrumbs")
+            v.aria_label("Breadcrumb")
+            v.a("/") { v => v.text("All Products") }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.span { v => v.class("crumb-cur"); v.text("Current Order") }
+        }
+        v.div { v =>
+            v.class("cart-header")
+            v.h1 { v => v.class("page-title"); v.text("Current Order") }
+            v.div { v =>
+                v.class("cart-header__actions")
+                v.a("/quick-order") { v => v.class("btn-secondary"); v.text("+ Quick Order Parts") }
+                if !lines.is_empty() {
+                    v.form { v =>
+                        v.attr("action", "/cart/clear")
+                        v.attr("method", "post")
+                        v.button { v => v.type_attr("submit"); v.class("btn-ghost"); v.text("Clear Order") }
+                    }
+                }
+            }
+        }
+
+        if notice != "" {
+            v.div { v =>
+                v.class("alert-box alert-box--ok")
+                v.text(notice)
+            }
+        }
+
+        if lines.is_empty() {
+            v.div { v =>
+                v.class("empty-state")
+                v.h2 { v => v.text("Your order is empty") }
+                v.p { v => v.text("Browse 1,000,000 in-stock components or import part numbers via Bulk Quick Order.") }
+                v.div { v =>
+                    v.class("form-actions")
+                    v.a("/") { v => v.class("btn-primary"); v.text("Browse Catalog") }
+                    v.a("/quick-order") { v => v.class("btn-secondary"); v.text("Bulk Quick Order") }
+                }
+            }
+        } else {
+            v.div { v =>
+                v.class("cart-grid")
+                // Left: Itemized Order Lines
+                v.div { v =>
+                    v.class("cart-lines")
+                    v.table { v =>
+                        v.class("spec-table")
+                        v.thead { v =>
+                            v.tr { v =>
+                                v.th { v => v.text("Part #") }
+                                v.th { v => v.text("Description") }
+                                v.th { v => v.class("num-col"); v.text("Pack Price") }
+                                v.th { v => v.text("Quantity") }
+                                v.th { v => v.class("num-col"); v.text("Total") }
+                                v.th { v => v.text("") }
+                            }
+                        }
+                        v.tbody { v =>
+                            for i in 0u64..lines.len() {
+                                let ln = lines[i]
+                                v.tr { v =>
+                                    v.td { v =>
+                                        v.a("/p/${ln.part_number}") { v => v.class("part-link"); v.text(ln.part_number) }
+                                    }
+                                    v.td { v =>
+                                        v.div { v => v.class("cart-item-title"); v.text(ln.title) }
+                                        v.div { v => v.class("cart-item-meta"); v.text("Pack of ${ln.pack_qty} · ${ln.material} · ${if ln.in_stock { "Ships Today" } else { "2-Day Ship" }}") }
+                                    }
+                                    v.td { v => v.class("num-col mono-cell"); v.text(format_price(ln.unit_price_cents)) }
+                                    v.td { v =>
+                                        v.form { v =>
+                                            v.class("cart-qty-form")
+                                            v.attr("action", "/cart/update")
+                                            v.attr("method", "post")
+                                            v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", ln.part_number) }
+                                            v.input { v =>
+                                                v.type_attr("number")
+                                                v.name_attr("qty")
+                                                v.attr("value", "${ln.qty}")
+                                                v.attr("min", "0")
+                                                v.attr("max", "9999")
+                                                v.class("row-qty-input")
+                                                v.aria_label("Update quantity for ${ln.part_number}")
+                                            }
+                                            v.button { v => v.type_attr("submit"); v.class("btn-xs"); v.text("Update") }
+                                        }
+                                    }
+                                    v.td { v => v.class("num-col price-cell"); v.text(format_price(ln.line_total_cents)) }
+                                    v.td { v =>
+                                        v.form { v =>
+                                            v.attr("action", "/cart/update")
+                                            v.attr("method", "post")
+                                            v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", ln.part_number) }
+                                            v.input { v => v.type_attr("hidden"); v.name_attr("qty"); v.attr("value", "0") }
+                                            v.button { v => v.type_attr("submit"); v.class("remove-btn"); v.text("Remove") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right: Summary + Mock Checkout Form
+                v.aside { v =>
+                    v.class("checkout-card")
+                    v.h2 { v => v.class("section-title"); v.text("Order Summary & Checkout") }
+                    v.dl { v =>
+                        v.class("summary-list")
+                        v.div { v =>
+                            v.dt { v => v.text("Subtotal (${total_packs} packs)") }
+                            v.dd { v => v.class("mono-cell"); v.text(format_price(subtotal)) }
+                        }
+                        v.div { v =>
+                            v.dt { v => v.text(if shipping == 0u32 { "Ground Shipping (Free over $$150)" } else { "Ground Shipping" }) }
+                            v.dd { v => v.class("mono-cell"); v.text(if shipping == 0u32 { "FREE" } else { format_price(shipping) }) }
+                        }
+                        v.div { v =>
+                            v.dt { v => v.text("Estimated Tax (7%)") }
+                            v.dd { v => v.class("mono-cell"); v.text(format_price(tax)) }
+                        }
+                        v.div { v =>
+                            v.class("summary-total")
+                            v.dt { v => v.text("Estimated Total") }
+                            v.dd { v => v.class("mono-cell"); v.text(format_price(grand_total)) }
+                        }
+                    }
+
+                    v.form { v =>
+                        v.class("checkout-form")
+                        v.attr("action", "/checkout")
+                        v.attr("method", "post")
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-po"); v.text("PO Number (optional)") }
+                            v.input { v => v.id("co-po"); v.name_attr("po_number"); v.type_attr("text"); v.placeholder("PO-2026-4418") }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-name"); v.text("Attention / Engineer Name") }
+                            v.input { v => v.id("co-name"); v.name_attr("customer_name"); v.type_attr("text"); v.required(true); v.placeholder("Alex Rivera") }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-company"); v.text("Company / Shop") }
+                            v.input { v => v.id("co-company"); v.name_attr("company"); v.type_attr("text"); v.placeholder("Apex Precision Machining") }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-addr"); v.text("Shipping Address") }
+                            v.input { v => v.id("co-addr"); v.name_attr("address"); v.type_attr("text"); v.required(true); v.placeholder("600 County Line Rd, Elmhurst, IL 60126") }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-ship"); v.text("Shipping Method") }
+                            v.select { v =>
+                                v.id("co-ship")
+                                v.name_attr("shipping_method")
+                                v.option { v => v.attr("value", "Same-Day Ground"); v.text("Same-Day Ground") }
+                                v.option { v => v.attr("value", "Next-Day Air AM"); v.text("Next-Day Air AM") }
+                                v.option { v => v.attr("value", "Will Call Counter Pickup"); v.text("Will Call Counter Pickup") }
+                            }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.label { v => v.attr("for", "co-pay"); v.text("Billing Terms (Mock Checkout)") }
+                            v.select { v =>
+                                v.id("co-pay")
+                                v.name_attr("payment_method")
+                                v.option { v => v.attr("value", "Net 30 Purchase Order"); v.text("Net 30 Purchase Order (Mock)") }
+                                v.option { v => v.attr("value", "Corporate Card ending 4242"); v.text("Corporate Card ending 4242 (Mock)") }
+                            }
+                        }
+                        v.button { v =>
+                            v.type_attr("submit")
+                            v.class("btn-primary btn-full")
+                            v.text("Place Order · ${format_price(grand_total)}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Persisted Order Confirmation / Packing Slip (`/orders/{code}`).
+pub fn draw_order_receipt_main(ord: OrderRecord, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.div { v =>
+            v.class("alert-box alert-box--ok")
+            v.p { v => v.class("alert-box__title"); v.text("Order ${ord.order_code} Confirmed — Preparing Same-Day Shipment") }
+            v.p { v => v.text("Persisted in bsqlite order ledger. No real charge was processed (mock checkout).") }
+        }
+
+        v.div { v =>
+            v.class("receipt-card")
+            v.div { v =>
+                v.class("receipt-head")
+                v.div { v =>
+                    v.h1 { v => v.class("page-title"); v.text("Packing Slip & Receipt · ${ord.order_code}") }
+                    v.p { v => v.class("muted-copy"); v.text("Placed ${ord.created_at} · ${ord.shipping_method} · ${ord.payment_method}") }
+                }
+                v.div { v =>
+                    v.class("receipt-meta")
+                    if ord.po_number != "" {
+                        v.div { v => v.text("PO #: ${ord.po_number}") }
+                    }
+                    v.div { v => v.text("${ord.customer_name}${if ord.company != "" { " — ${ord.company}" } else { "" }}") }
+                    v.div { v => v.text(ord.address) }
+                }
+            }
+
+            v.table { v =>
+                v.class("spec-table")
+                v.thead { v =>
+                    v.tr { v =>
+                        v.th { v => v.text("Part #") }
+                        v.th { v => v.text("Item") }
+                        v.th { v => v.class("num-col"); v.text("Pack Qty") }
+                        v.th { v => v.class("num-col"); v.text("Packs") }
+                        v.th { v => v.class("num-col"); v.text("Unit Price") }
+                        v.th { v => v.class("num-col"); v.text("Line Total") }
+                    }
+                }
+                v.tbody { v =>
+                    for i in 0u64..ord.lines.len() {
+                        let ln = ord.lines[i]
+                        v.tr { v =>
+                            v.td { v => v.a("/p/${ln.part_number}") { v => v.class("part-link"); v.text(ln.part_number) } }
+                            v.td { v => v.text(ln.title) }
+                            v.td { v => v.class("num-col mono-cell"); v.text("${ln.pack_qty}") }
+                            v.td { v => v.class("num-col mono-cell"); v.text("${ln.qty}") }
+                            v.td { v => v.class("num-col mono-cell"); v.text(format_price(ln.unit_price_cents)) }
+                            v.td { v => v.class("num-col price-cell"); v.text(format_price(ln.line_total_cents)) }
+                        }
+                    }
+                }
+            }
+
+            v.div { v =>
+                v.class("receipt-totals")
+                v.div { v => v.text("Subtotal: ${format_price(ord.subtotal_cents)}") }
+                v.div { v => v.text("Shipping: ${if ord.shipping_cents == 0u32 { "FREE" } else { format_price(ord.shipping_cents) }}") }
+                v.div { v => v.text("Tax: ${format_price(ord.tax_cents)}") }
+                v.div { v => v.class("receipt-grand"); v.text("Total: ${format_price(ord.total_cents)}") }
+            }
+
+            v.div { v =>
+                v.class("form-actions")
+                v.a("/") { v => v.class("btn-primary"); v.text("Continue Shopping") }
+                v.a("/orders") { v => v.class("btn-secondary"); v.text("View All Orders") }
+            }
+        }
+    }
+}
+
+/// Order History List (`/orders`) backed by `bsqlite`.
+pub fn draw_orders_list_main(orders: [OrderRecord], mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.nav { v =>
+            v.class("breadcrumbs")
+            v.aria_label("Breadcrumb")
+            v.a("/") { v => v.text("All Products") }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.span { v => v.class("crumb-cur"); v.text("Order History") }
+        }
+        v.h1 { v => v.class("page-title"); v.text("Order History") }
+        v.p { v => v.class("page-lead"); v.text("Orders placed in this workspace are stored durably in bsqlite.") }
+
+        if orders.is_empty() {
+            v.div { v =>
+                v.class("empty-state")
+                v.h2 { v => v.text("No orders placed yet") }
+                v.p { v => v.text("Add parts from any parametric spec table or Bulk Quick Order, then complete checkout to see your persisted order ledger here.") }
+                v.a("/") { v => v.class("btn-primary"); v.text("Browse Catalog") }
+            }
+        } else {
+            v.table { v =>
+                v.class("spec-table")
+                v.thead { v =>
+                    v.tr { v =>
+                        v.th { v => v.text("Order #") }
+                        v.th { v => v.text("PO #") }
+                        v.th { v => v.text("Recipient") }
+                        v.th { v => v.text("Shipping") }
+                        v.th { v => v.class("num-col"); v.text("Total") }
+                        v.th { v => v.text("") }
+                    }
+                }
+                v.tbody { v =>
+                    for i in 0u64..orders.len() {
+                        let o = orders[i]
+                        v.tr { v =>
+                            v.td { v => v.a("/orders/${o.order_code}") { v => v.class("part-link"); v.text(o.order_code) } }
+                            v.td { v => v.class("mono-cell"); v.text(if o.po_number != "" { o.po_number } else { "—" }) }
+                            v.td { v => v.text("${o.customer_name}${if o.company != "" { " (${o.company})" } else { "" }}") }
+                            v.td { v => v.text(o.shipping_method) }
+                            v.td { v => v.class("num-col price-cell"); v.text(format_price(o.total_cents)) }
+                            v.td { v => v.a("/orders/${o.order_code}") { v => v.class("btn-xs"); v.text("Receipt") } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Sign In Page (`/login`) — Argon2id verified authentication with automatic guest cart merge.
+pub fn draw_login_main(error_msg: str, prefill_email: str, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.div { v =>
+            v.class("auth-card")
+            v.h1 { v => v.class("page-title"); v.text("Sign In to McMaster-Blood") }
+            v.p { v => v.class("page-lead"); v.text("Access your saved order history, company billing defaults, and synced cart across sessions.") }
+            if error_msg != "" {
+                v.div { v =>
+                    v.class("alert-box alert-box--warn")
+                    v.text(error_msg)
+                }
+            }
+            v.form { v =>
+                v.class("checkout-form")
+                v.attr("action", "/login")
+                v.attr("method", "post")
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "login-email"); v.text("Work Email") }
+                    v.input {
+                        v =>
+                        v.id("login-email")
+                        v.name_attr("email")
+                        v.type_attr("email")
+                        v.attr("value", prefill_email)
+                        v.required(true)
+                        v.attr("autocomplete", "email")
+                        v.placeholder("engineer@shop.com")
+                    }
+                }
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "login-pw"); v.text("Password") }
+                    v.input {
+                        v =>
+                        v.id("login-pw")
+                        v.name_attr("password")
+                        v.type_attr("password")
+                        v.required(true)
+                        v.attr("autocomplete", "current-password")
+                        v.placeholder("Minimum 8 characters")
+                    }
+                }
+                v.button { v => v.type_attr("submit"); v.class("btn-primary btn-full"); v.text("Sign In") }
+            }
+            v.div { v =>
+                v.class("auth-footer")
+                v.span { v => v.text("New to McMaster-Blood? ") }
+                v.a("/register") { v => v.text("Create an engineering account") }
+            }
+        }
+    }
+}
+
+/// Create Account Page (`/register`) — Argon2id password hashing + instant session & guest cart merge.
+pub fn draw_register_main(error_msg: str, prefill: RegisterInput, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.div { v =>
+            v.class("auth-card")
+            v.h1 { v => v.class("page-title"); v.text("Create Engineering Account") }
+            v.p { v => v.class("page-lead"); v.text("Any parts currently in your cart will be merged into your new account automatically.") }
+            if error_msg != "" {
+                v.div { v =>
+                    v.class("alert-box alert-box--warn")
+                    v.text(error_msg)
+                }
+            }
+            v.form { v =>
+                v.class("checkout-form")
+                v.attr("action", "/register")
+                v.attr("method", "post")
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "reg-name"); v.text("Full Name") }
+                    v.input {
+                        v =>
+                        v.id("reg-name")
+                        v.name_attr("name")
+                        v.type_attr("text")
+                        v.attr("value", prefill.name)
+                        v.required(true)
+                        v.placeholder("Alex Rivera")
+                    }
+                }
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "reg-company"); v.text("Company / Shop (optional)") }
+                    v.input {
+                        v =>
+                        v.id("reg-company")
+                        v.name_attr("company")
+                        v.type_attr("text")
+                        v.attr("value", prefill.company)
+                        v.placeholder("Apex Precision Machining")
+                    }
+                }
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "reg-email"); v.text("Work Email") }
+                    v.input {
+                        v =>
+                        v.id("reg-email")
+                        v.name_attr("email")
+                        v.type_attr("email")
+                        v.attr("value", prefill.email)
+                        v.required(true)
+                        v.attr("autocomplete", "email")
+                        v.placeholder("engineer@shop.com")
+                    }
+                }
+                v.div { v =>
+                    v.class("field")
+                    v.label { v => v.attr("for", "reg-pw"); v.text("Password (8+ characters)") }
+                    v.input {
+                        v =>
+                        v.id("reg-pw")
+                        v.name_attr("password")
+                        v.type_attr("password")
+                        v.required(true)
+                        v.attr("minlength", "8")
+                        v.attr("autocomplete", "new-password")
+                        v.placeholder("At least 8 characters")
+                    }
+                }
+                v.button { v => v.type_attr("submit"); v.class("btn-primary btn-full"); v.text("Create Account") }
+            }
+            v.div { v =>
+                v.class("auth-footer")
+                v.span { v => v.text("Already have an account? ") }
+                v.a("/login") { v => v.text("Sign In") }
+            }
+        }
+    }
+}
+
+/// Account Workspace Page (`/account`) — profile summary, active cart shortcut, order count, and Sign Out.
+pub fn draw_account_main(user: UserAccount, orders: [OrderRecord], cart_cnt: u32, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("narrow-wrap")
+        v.nav { v =>
+            v.class("breadcrumbs")
+            v.aria_label("Breadcrumb")
+            v.a("/") { v => v.text("All Products") }
+            v.span { v => v.class("crumb-sep"); v.aria_hidden(); v.text("/") }
+            v.span { v => v.class("crumb-cur"); v.text("Account") }
+        }
+        v.div { v =>
+            v.class("cart-header")
+            v.div { v =>
+                v.h1 { v => v.class("page-title"); v.text(user.name) }
+                v.p { v => v.class("page-lead"); v.text("${user.email}${if user.company != "" { " · ${user.company}" } else { "" }}") }
+            }
+            v.form { v =>
+                v.attr("action", "/logout")
+                v.attr("method", "post")
+                v.button { v => v.type_attr("submit"); v.class("btn-secondary"); v.text("Sign Out") }
+            }
+        }
+        v.div { v =>
+            v.class("quick-grid")
+            v.section { v =>
+                v.class("panel-box")
+                v.h2 { v => v.class("section-title"); v.text("Current Order") }
+                v.p { v => v.class("muted-copy"); v.text("${cart_cnt} pack(s) currently saved to your account cart.") }
+                v.div { v =>
+                    v.class("form-actions")
+                    v.a("/cart") { v => v.class("btn-primary"); v.text("Open Current Order") }
+                    v.a("/quick-order") { v => v.class("btn-secondary"); v.text("Bulk Quick Order") }
+                }
+            }
+            v.section { v =>
+                v.class("panel-box")
+                v.h2 { v => v.class("section-title"); v.text("Persisted Orders") }
+                v.p { v => v.class("muted-copy"); v.text("${orders.len()} completed order(s) linked to this account.") }
+                v.div { v =>
+                    v.class("form-actions")
+                    v.a("/orders") { v => v.class("btn-primary"); v.text("View Order History") }
+                }
+            }
+        }
+    }
+}

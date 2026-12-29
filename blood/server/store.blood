@@ -1,0 +1,870 @@
+/// bsqlite persistence layer:
+/// - Normalized 1,000,000-row `skus` table with B-tree indexes (`part_number`, `(sub_idx, price_cents)`)
+/// - Fast batched 1M-row seeding & chunked 50k-row boot loader into compact SoA columns
+/// - Live indexed `bsqlite` SKU lookups for PDP/cart truth & `?mode=db` benchmarking
+/// - Persistent carts, transactional order ledger, and Argon2id + CSPRNG user authentication
+namespace server
+
+pub struct CheckoutInput {
+    pub po_number: str
+    pub customer_name: str
+    pub company: str
+    pub address: str
+    pub shipping_method: str
+    pub payment_method: str
+}
+
+pub struct AuthResult {
+    pub ok: bool
+    pub error: str
+    pub user: Option<catalog.UserAccount>
+}
+
+/// Opens `data/catalog.sqlite`, creates tables, seeds 1,000,000 SKUs if needed, and loads the compact SoA CatalogIndex.
+pub fn init_store(db_path: str) -> (bsqlite.Database, catalog.CatalogIndex) needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    let idx = try {
+        setup_and_load(mut db)?
+    } catch {
+        e => {
+            bsqlite.Database.close(move db)
+            fail e
+        }
+    }
+    (db, idx)
+}
+
+priv fn setup_and_load(mut db: bsqlite.Database) -> catalog.CatalogIndex needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError } {
+    let _ = db.exec("PRAGMA journal_mode = WAL;")?
+    let _ = db.exec("PRAGMA synchronous = NORMAL;")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS skus (id INTEGER PRIMARY KEY, part_number TEXT NOT NULL, sub_idx INTEGER NOT NULL, sys_id INTEGER NOT NULL, mat_id INTEGER NOT NULL, fin_id INTEGER NOT NULL, size_id INTEGER NOT NULL, len_id INTEGER NOT NULL, spec_a_id INTEGER NOT NULL, spec_b_id INTEGER NOT NULL, pack_qty INTEGER NOT NULL, price_cents INTEGER NOT NULL, flags INTEGER NOT NULL, part_num INTEGER NOT NULL);")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS cart_items (session_id TEXT NOT NULL, part_number TEXT NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY (session_id, part_number));")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS orders (order_code TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at TEXT NOT NULL, po_number TEXT NOT NULL, customer_name TEXT NOT NULL, company TEXT NOT NULL, address TEXT NOT NULL, shipping_method TEXT NOT NULL, payment_method TEXT NOT NULL, subtotal_cents INTEGER NOT NULL, shipping_cents INTEGER NOT NULL, tax_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL);")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS order_items (order_code TEXT NOT NULL, part_number TEXT NOT NULL, title TEXT NOT NULL, pack_qty INTEGER NOT NULL, unit_price_cents INTEGER NOT NULL, qty INTEGER NOT NULL, line_total_cents INTEGER NOT NULL);")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, company TEXT NOT NULL, pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL, created_at TEXT NOT NULL);")?
+
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL);")?
+
+    let cats = catalog.build_categories()
+    let subs = catalog.build_subcategories()
+    let dicts = catalog.build_catalog_dicts()
+
+    let count_rs = db.query("SELECT COUNT(*) FROM skus;")?
+    let existing: i64 = 0i64
+    if count_rs.len() > 0u64 {
+        if count_rs.cell(0u64, 0u64) is .Some(v) {
+            existing = v.as_i64() ?? 0i64
+        }
+    }
+
+    if existing < catalog.TOTAL_SKUS.to_i64() {
+        let t0 = std.perf.now_ns()
+        let cols = catalog.generate_compact_catalog(subs, dicts)
+        let n = cols.sku_sub.len()
+        if existing > 0i64 {
+            let _ = db.exec("DELETE FROM skus;")?
+        }
+
+        // Batch 100 deterministic generated rows per INSERT in 50k-row transactions to bound WAL memory
+        let tx_chunk: u64 = 50000u64
+        let batch_size: u64 = 100u64
+        let chunk_start: u64 = 0u64
+        let buf = std.bytes.Bytes.new()
+        while chunk_start < n {
+            let chunk_end = std.num.min(chunk_start + tx_chunk, n)
+            let _ = db.transaction({ mut tx =>
+                let i = chunk_start
+                while i < chunk_end {
+                    buf.clear()
+                    buf.push_str("INSERT INTO skus (id, part_number, sub_idx, sys_id, mat_id, fin_id, size_id, len_id, spec_a_id, spec_b_id, pack_qty, price_cents, flags, part_num) VALUES ")
+                    let end = std.num.min(i + batch_size, chunk_end)
+                    let j = i
+                    while j < end {
+                        if j > i { buf.push_str(",") }
+                        let si = cols.sku_sub[j].to_u64()
+                        let pref = subs[si].part_prefix
+                        let pnum = cols.sku_part_num[j]
+                        let id_v = j + 1u64
+                        buf.push_str("(${id_v},'${pref}${pnum}',${cols.sku_sub[j]},${cols.sku_sys[j]},${cols.sku_mat[j]},${cols.sku_fin[j]},${cols.sku_size[j]},${cols.sku_len[j]},${cols.sku_spec_a[j]},${cols.sku_spec_b[j]},${cols.sku_pack[j]},${cols.sku_price[j]},${cols.sku_flags[j]},${pnum})")
+                        j = j + 1u64
+                    }
+                    buf.push_str(";")
+                    let _ = tx.exec(std.text.from_utf8_lossy(buf.view_of()))?
+                    i = end
+                }
+                ()
+            })?
+            chunk_start = chunk_end
+        }
+
+        let _ = db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_skus_part ON skus(part_number);")?
+        let _ = db.exec("CREATE INDEX IF NOT EXISTS idx_skus_sub_price ON skus(sub_idx, price_cents);")?
+        let ms = (std.perf.now_ns() - t0) / 1000000u64
+        std.sys.Stdio.write_out("bsqlite seeded ${n} indexed SKUs in ${ms}ms\n")?
+
+        let t_idx = std.perf.now_ns()
+        let idx = catalog.CatalogIndex.from_compact(move cats, move subs, move dicts, move cols)
+        let idx_ms = (std.perf.now_ns() - t_idx) / 1000000u64
+        std.sys.Stdio.write_out("built 1M-SKU compact SoA index in ${idx_ms}ms\n")?
+        return idx
+    }
+
+    let _ = db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_skus_part ON skus(part_number);")?
+    let _ = db.exec("CREATE INDEX IF NOT EXISTS idx_skus_sub_price ON skus(sub_idx, price_cents);")?
+
+    // Load all 1,000,000 SKUs from bsqlite in 50,000-row chunks to keep peak memory tiny
+    let t_load = std.perf.now_ns()
+    let cap = existing.to_u64()
+    let sku_sub: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_sys: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_mat: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_fin: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_size: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_len: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_spec_a: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_spec_b: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_pack: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_price: Vec<u32> = Vec.with_capacity<u32>(cap)
+    let sku_flags: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_part_num: Vec<u32> = Vec.with_capacity<u32>(cap)
+
+    let last_id: i64 = 0i64
+    let chunk_sql = "SELECT id, sub_idx, sys_id, mat_id, fin_id, size_id, len_id, spec_a_id, spec_b_id, pack_qty, price_cents, flags, part_num FROM skus WHERE id > ? ORDER BY id ASC LIMIT 50000;"
+    while true {
+        let rs = db.query_params(chunk_sql, [bsqlite.OwnedVal.Int(last_id)])?
+        if rs.len() == 0u64 { break }
+        for r in 0u64..rs.len() {
+            let row = rs.rows[r]
+            last_id = row.vals[0u64].as_i64() ?? last_id
+            sku_sub.push((row.vals[1u64].as_i64() ?? 0i64).to_u8())
+            sku_sys.push((row.vals[2u64].as_i64() ?? 0i64).to_u8())
+            sku_mat.push((row.vals[3u64].as_i64() ?? 0i64).to_u16())
+            sku_fin.push((row.vals[4u64].as_i64() ?? 0i64).to_u16())
+            sku_size.push((row.vals[5u64].as_i64() ?? 0i64).to_u16())
+            sku_len.push((row.vals[6u64].as_i64() ?? 0i64).to_u16())
+            sku_spec_a.push((row.vals[7u64].as_i64() ?? 0i64).to_u16())
+            sku_spec_b.push((row.vals[8u64].as_i64() ?? 0i64).to_u16())
+            sku_pack.push((row.vals[9u64].as_i64() ?? 1i64).to_u16())
+            sku_price.push((row.vals[10u64].as_i64() ?? 0i64).to_u32())
+            sku_flags.push((row.vals[11u64].as_i64() ?? 0i64).to_u8())
+            sku_part_num.push((row.vals[12u64].as_i64() ?? 101i64).to_u32())
+        }
+        if rs.len() < 50000u64 { break }
+    }
+
+    let cols = catalog.CompactCatalogCols {
+        sku_sub: sku_sub,
+        sku_sys: sku_sys,
+        sku_mat: sku_mat,
+        sku_fin: sku_fin,
+        sku_size: sku_size,
+        sku_len: sku_len,
+        sku_spec_a: sku_spec_a,
+        sku_spec_b: sku_spec_b,
+        sku_pack: sku_pack,
+        sku_price: sku_price,
+        sku_flags: sku_flags,
+        sku_part_num: sku_part_num,
+    }
+    let idx = catalog.CatalogIndex.from_compact(move cats, move subs, move dicts, move cols)
+    let load_ms = (std.perf.now_ns() - t_load) / 1000000u64
+    std.sys.Stdio.write_out("bsqlite loaded ${idx.sku_count()} SKUs into compact SoA index in ${load_ms}ms\n")?
+    idx
+}
+
+/// Live indexed `bsqlite` lookup over 1,000,000 rows by `part_number` (exercises real SQLite B-tree on PDP/cart/bench).
+pub fn load_live_sku_by_part(mut db: bsqlite.Database, idx: catalog.CatalogIndex, raw_part: str) -> Option<(u32, catalog.Sku)> needs { std.sys.Fs, std.sys.Stdio } {
+    let key = std.text.ascii_upper_str(std.text.trim(raw_part))
+    if key == "" { return Option<(u32, catalog.Sku)>.None }
+    let rs = try {
+        db.query_params(
+            "SELECT id, part_number, sub_idx, sys_id, mat_id, fin_id, size_id, len_id, spec_a_id, spec_b_id, pack_qty, price_cents, flags FROM skus WHERE part_number = ? LIMIT 1;",
+            [bsqlite.OwnedVal.text(key)],
+        )?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (load_live_sku_by_part): ${bsqlite.error_text(e)}")
+            return Option<(u32, catalog.Sku)>.None
+        }
+    }
+    if rs.len() == 0u64 { return Option<(u32, catalog.Sku)>.None }
+    let row = rs.rows[0u64]
+    let id_u32 = (row.vals[0u64].as_i64() ?? 1i64).to_u32()
+    let part_no = row.vals[1u64].as_str() ?? ""
+    let sub_i = (row.vals[2u64].as_i64() ?? 0i64).to_u16()
+    let sys_i = (row.vals[3u64].as_i64() ?? 0i64).to_u8()
+    let mat_i = (row.vals[4u64].as_i64() ?? 0i64).to_u64()
+    let fin_i = (row.vals[5u64].as_i64() ?? 0i64).to_u64()
+    let sz_i = (row.vals[6u64].as_i64() ?? 0i64).to_u64()
+    let len_i = (row.vals[7u64].as_i64() ?? 0i64).to_u64()
+    let spa_i = (row.vals[8u64].as_i64() ?? 0i64).to_u64()
+    let spb_i = (row.vals[9u64].as_i64() ?? 0i64).to_u64()
+    let pack_qty = (row.vals[10u64].as_i64() ?? 1i64).to_u32()
+    let price_cents = (row.vals[11u64].as_i64() ?? 0i64).to_u32()
+    let flags = (row.vals[12u64].as_i64() ?? 0i64).to_u8()
+
+    let sub = idx.subs[sub_i.to_u64()]
+    let mat = idx.mat_names[mat_i]
+    let sz_lbl = idx.size_names[sz_i]
+    let len_lbl = idx.len_names[len_i]
+    let title = if std.text.starts_with(sub.name, mat) {
+        "${sub.name}, ${sz_lbl}, ${len_lbl}"
+    } else {
+        "${mat} ${sub.name}, ${sz_lbl}, ${len_lbl}"
+    }
+    let sku = catalog.Sku {
+        id: id_u32,
+        part_number: part_no,
+        cat_idx: sub.cat_idx,
+        sub_idx: sub_i,
+        title: title,
+        system: if sys_i == 1u8 { "Metric" } else { "Inch" },
+        material: mat.clone(),
+        finish: idx.fin_names[fin_i].clone(),
+        size_label: sz_lbl.clone(),
+        size_mm_x100: idx.size_mm[sz_i],
+        length_label: len_lbl.clone(),
+        length_mm_x100: idx.len_mm[len_i],
+        spec_a: idx.spec_a_names[spa_i].clone(),
+        spec_b: idx.spec_b_names[spb_i].clone(),
+        pack_qty: pack_qty,
+        price_cents: price_cents,
+        in_stock: (flags & 1u8) != 0u8,
+        cad_available: (flags & 2u8) != 0u8,
+        search_blob: "",
+    }
+    Option<(u32, catalog.Sku)>.Some((if id_u32 > 0u32 { id_u32 - 1u32 } else { 0u32 }, sku))
+}
+
+/// Live indexed SQLite query for subcategory page benchmarking (`?mode=db`) against all 1,000,000 rows in `bsqlite`.
+pub fn query_sub_page_sql(mut db: bsqlite.Database, sub_idx: u16, sort_mode: str, page: u32) -> (u32, Vec<u32>) needs { std.sys.Fs, std.sys.Stdio } {
+    let page_size: u32 = 60u32
+    let p = if page < 1u32 { 1u32 } else { page }
+    let offset = ((p - 1u32) * page_size).to_i64()
+
+    let cnt_rs = try {
+        db.query_params("SELECT COUNT(*) FROM skus WHERE sub_idx = ?;", [bsqlite.OwnedVal.Int(sub_idx.to_i64())])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (query_sub_page_sql count): ${bsqlite.error_text(e)}")
+            return (0u32, [])
+        }
+    }
+    let total: u32 = if cnt_rs.len() > 0u64 {
+        if cnt_rs.cell(0u64, 0u64) is .Some(v) { (v.as_i64() ?? 0i64).to_u32() } else { 0u32 }
+    } else {
+        0u32
+    }
+
+    let sql = if sort_mode == "price_asc" {
+        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY price_cents ASC LIMIT 60 OFFSET ?;"
+    } else if sort_mode == "price_desc" {
+        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY price_cents DESC LIMIT 60 OFFSET ?;"
+    } else {
+        "SELECT id FROM skus WHERE sub_idx = ? ORDER BY id ASC LIMIT 60 OFFSET ?;"
+    }
+    let rs = try {
+        db.query_params(sql, [bsqlite.OwnedVal.Int(sub_idx.to_i64()), bsqlite.OwnedVal.Int(offset)])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (query_sub_page_sql rows): ${bsqlite.error_text(e)}")
+            return (total, [])
+        }
+    }
+    let out: Vec<u32> = Vec.with_capacity<u32>(rs.len())
+    for i in 0u64..rs.len() {
+        let id_v = (rs.rows[i].vals[0u64].as_i64() ?? 1i64).to_u32()
+        if id_v > 0u32 { out.push(id_v - 1u32) }
+    }
+    (total, out)
+}
+
+// ---------------------------------------------------------------------------
+// Real User Authentication (Argon2id + CSPRNG salt + SHA-256 session tokens)
+// ---------------------------------------------------------------------------
+
+priv fn hash_password_argon2(password: str, salt: [u8]) -> Option<Vec<u8>> needs { std.sys.Stdio } {
+    let res = try {
+        // OWASP-aligned memory-hard Argon2id (16 MiB, 2 iterations, 1 lane, 32-byte key)
+        std.crypto.argon2id(std.bytes.of_str(password), salt, 16384u32, 2u32, 1u32, 32u64)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("argon2id error: $e")
+            return Option<Vec<u8>>.None
+        }
+    }
+    Option<Vec<u8>>.Some(res)
+}
+
+priv fn random_bytes_safe(n: u64) -> Option<Vec<u8>> needs { std.sys.Random, std.sys.Stdio } {
+    let bs = try {
+        std.sys.Random.bytes(n)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("csprng error: $e")
+            return Option<Vec<u8>>.None
+        }
+    }
+    Option<Vec<u8>>.Some(bs)
+}
+
+priv fn hash_token_hex(raw_token: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(raw_token)))
+}
+
+pub fn register_user(mut db: bsqlite.Database, input: catalog.RegisterInput) -> AuthResult needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+    let email = std.text.ascii_lower_str(std.text.trim(input.email))
+    let name = std.text.trim(input.name)
+    let company = std.text.trim(input.company)
+    let password = input.password
+
+    if email.len() < 5u64 || !std.text.contains(email, "@") || !std.text.contains(email, ".") {
+        return AuthResult { ok: false, error: "Please enter a valid work email address.", user: Option<catalog.UserAccount>.None }
+    }
+    if name == "" {
+        return AuthResult { ok: false, error: "Please enter your full name.", user: Option<catalog.UserAccount>.None }
+    }
+    if password.len() < 8u64 {
+        return AuthResult { ok: false, error: "Password must be at least 8 characters.", user: Option<catalog.UserAccount>.None }
+    }
+
+    let salt = match random_bytes_safe(16u64) {
+        .Some(s) => s,
+        .None => return AuthResult { ok: false, error: "Unable to generate secure credentials.", user: Option<catalog.UserAccount>.None },
+    }
+    let pw_hash = match hash_password_argon2(password, salt) {
+        .Some(h) => h,
+        .None => return AuthResult { ok: false, error: "Unable to hash password.", user: Option<catalog.UserAccount>.None },
+    }
+    let salt_hex = std.enc.hex_str(salt)
+    let hash_hex = std.enc.hex_str(pw_hash)
+    let created = "Active Account"
+
+    let user_opt = try {
+        db.transaction({ mut tx =>
+            let dup = tx.query_params("SELECT id FROM users WHERE email = ? LIMIT 1;", [bsqlite.OwnedVal.text(email)])?
+            if dup.len() > 0u64 {
+                return Option<catalog.UserAccount>.None
+            }
+            let _ = tx.exec_params(
+                "INSERT INTO users (email, name, company, pw_salt, pw_hash, created_at) VALUES (?, ?, ?, ?, ?, ?);",
+                [
+                    bsqlite.OwnedVal.text(email),
+                    bsqlite.OwnedVal.text(name),
+                    bsqlite.OwnedVal.text(company),
+                    bsqlite.OwnedVal.text(salt_hex),
+                    bsqlite.OwnedVal.text(hash_hex),
+                    bsqlite.OwnedVal.text(created),
+                ],
+            )?
+            let rs = tx.query_params("SELECT id FROM users WHERE email = ? LIMIT 1;", [bsqlite.OwnedVal.text(email)])?
+            if rs.len() == 0u64 { return Option<catalog.UserAccount>.None }
+            let uid = rs.rows[0u64].vals[0u64].as_i64() ?? 0i64
+            Option<catalog.UserAccount>.Some(catalog.UserAccount {
+                id: uid,
+                email: email.clone(),
+                name: name.clone(),
+                company: company.clone(),
+                created_at: created,
+            })
+        })?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (register_user): ${bsqlite.error_text(e)}")
+            return AuthResult { ok: false, error: "Account could not be created. Please try again.", user: Option<catalog.UserAccount>.None }
+        }
+    }
+
+    match user_opt {
+        .Some(u) => AuthResult { ok: true, error: "", user: Option<catalog.UserAccount>.Some(u) },
+        .None => AuthResult { ok: false, error: "An account with this email already exists.", user: Option<catalog.UserAccount>.None },
+    }
+}
+
+pub fn authenticate_user(mut db: bsqlite.Database, raw_email: str, password: str) -> AuthResult needs { std.sys.Fs, std.sys.Stdio } {
+    let email = std.text.ascii_lower_str(std.text.trim(raw_email))
+    if email == "" || password == "" {
+        return AuthResult { ok: false, error: "Email and password are required.", user: Option<catalog.UserAccount>.None }
+    }
+    let rs = try {
+        db.query_params(
+            "SELECT id, email, name, company, pw_salt, pw_hash, created_at FROM users WHERE email = ? LIMIT 1;",
+            [bsqlite.OwnedVal.text(email)],
+        )?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (authenticate_user): ${bsqlite.error_text(e)}")
+            return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None }
+        }
+    }
+    if rs.len() == 0u64 {
+        return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None }
+    }
+    let r = rs.rows[0u64]
+    let uid = r.vals[0u64].as_i64() ?? 0i64
+    let u_email = r.vals[1u64].as_str() ?? ""
+    let u_name = r.vals[2u64].as_str() ?? ""
+    let u_comp = r.vals[3u64].as_str() ?? ""
+    let salt_hex = r.vals[4u64].as_str() ?? ""
+    let stored_hex = r.vals[5u64].as_str() ?? ""
+    let created = r.vals[6u64].as_str() ?? ""
+
+    let salt = try {
+        std.enc.hex_decode_vec(salt_hex)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("auth salt decode error: $e")
+            return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None }
+        }
+    }
+    let stored_hash = try {
+        std.enc.hex_decode_vec(stored_hex)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("auth hash decode error: $e")
+            return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None }
+        }
+    }
+
+    let computed = match hash_password_argon2(password, salt) {
+        .Some(h) => h,
+        .None => return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None },
+    }
+    if !std.crypto.ct_eq(computed, stored_hash) {
+        return AuthResult { ok: false, error: "Invalid email or password.", user: Option<catalog.UserAccount>.None }
+    }
+
+    AuthResult {
+        ok: true,
+        error: "",
+        user: Option<catalog.UserAccount>.Some(catalog.UserAccount {
+            id: uid,
+            email: u_email,
+            name: u_name,
+            company: u_comp,
+            created_at: created,
+        }),
+    }
+}
+
+pub fn create_auth_session(mut db: bsqlite.Database, user_id: i64) -> Option<str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+    let tok_bytes = match random_bytes_safe(32u64) {
+        .Some(b) => b,
+        .None => return Option<str>.None,
+    }
+    let raw_token = std.enc.hex_str(tok_bytes)
+    let tok_hash = hash_token_hex(raw_token)
+    let ok = try {
+        let _ = db.exec_params(
+            "INSERT INTO auth_sessions (token_hash, user_id, created_at) VALUES (?, ?, ?);",
+            [bsqlite.OwnedVal.text(tok_hash), bsqlite.OwnedVal.Int(user_id), bsqlite.OwnedVal.text("active")],
+        )?
+        true
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (create_auth_session): ${bsqlite.error_text(e)}")
+            false
+        }
+    }
+    if ok { Option<str>.Some(raw_token) } else { Option<str>.None }
+}
+
+pub fn lookup_auth_session(mut db: bsqlite.Database, raw_token: str) -> Option<catalog.UserAccount> needs { std.sys.Fs, std.sys.Stdio } {
+    if raw_token.len() < 32u64 { return Option<catalog.UserAccount>.None }
+    let tok_hash = hash_token_hex(raw_token)
+    let rs = try {
+        db.query_params(
+            "SELECT u.id, u.email, u.name, u.company, u.created_at FROM auth_sessions s JOIN users u ON s.user_id = u.id WHERE s.token_hash = ? LIMIT 1;",
+            [bsqlite.OwnedVal.text(tok_hash)],
+        )?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (lookup_auth_session): ${bsqlite.error_text(e)}")
+            return Option<catalog.UserAccount>.None
+        }
+    }
+    if rs.len() == 0u64 { return Option<catalog.UserAccount>.None }
+    let r = rs.rows[0u64]
+    Option<catalog.UserAccount>.Some(catalog.UserAccount {
+        id: r.vals[0u64].as_i64() ?? 0i64,
+        email: r.vals[1u64].as_str() ?? "",
+        name: r.vals[2u64].as_str() ?? "",
+        company: r.vals[3u64].as_str() ?? "",
+        created_at: r.vals[4u64].as_str() ?? "",
+    })
+}
+
+pub fn delete_auth_session(mut db: bsqlite.Database, raw_token: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if raw_token == "" { return }
+    let tok_hash = hash_token_hex(raw_token)
+    try {
+        let _ = db.exec_params("DELETE FROM auth_sessions WHERE token_hash = ?;", [bsqlite.OwnedVal.text(tok_hash)])?
+    } catch {
+        e => std.sys.Stdio.eprintln("bsqlite error (delete_auth_session): ${bsqlite.error_text(e)}")
+    }
+}
+
+/// Atomically merges an anonymous guest session's cart items & orders into an authenticated user's workspace.
+pub fn merge_guest_cart_to_user(mut db: bsqlite.Database, guest_sid: str, user_sid: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if guest_sid == "" || user_sid == "" || guest_sid == user_sid { return }
+    try {
+        let _ = db.transaction({ mut tx =>
+            let rs = tx.query_params("SELECT part_number, qty FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(guest_sid)])?
+            for i in 0u64..rs.len() {
+                let part = rs.rows[i].vals[0u64].as_str() ?? ""
+                let gq = rs.rows[i].vals[1u64].as_i64() ?? 0i64
+                if gq <= 0i64 { continue }
+                let ex = tx.query_params(
+                    "SELECT qty FROM cart_items WHERE session_id = ? AND part_number = ?;",
+                    [bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(part)],
+                )?
+                if ex.len() > 0u64 {
+                    let cur = ex.rows[0u64].vals[0u64].as_i64() ?? 0i64
+                    let _ = tx.exec_params(
+                        "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
+                        [bsqlite.OwnedVal.Int(cur + gq), bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(part)],
+                    )?
+                } else {
+                    let _ = tx.exec_params(
+                        "INSERT INTO cart_items (session_id, part_number, qty) VALUES (?, ?, ?);",
+                        [bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(part), bsqlite.OwnedVal.Int(gq)],
+                    )?
+                }
+            }
+            let _ = tx.exec_params("DELETE FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(guest_sid)])?
+            let _ = tx.exec_params(
+                "UPDATE orders SET session_id = ? WHERE session_id = ?;",
+                [bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(guest_sid)],
+            )?
+            ()
+        })?
+    } catch {
+        e => std.sys.Stdio.eprintln("bsqlite error (merge_guest_cart_to_user): ${bsqlite.error_text(e)}")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cart & Order Persistence (live bsqlite truth on writes, reads & checkout)
+// ---------------------------------------------------------------------------
+
+pub fn cart_total_count(mut db: bsqlite.Database, sid: str) -> u32 needs { std.sys.Fs, std.sys.Stdio } {
+    let rs = try {
+        db.query_params("SELECT COALESCE(SUM(qty), 0) FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(sid)])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (cart_total_count): ${bsqlite.error_text(e)}")
+            return 0u32
+        }
+    }
+    if rs.len() > 0u64 {
+        if rs.cell(0u64, 0u64) is .Some(v) {
+            let n = v.as_i64() ?? 0i64
+            if n > 0i64 { return n.to_u32() }
+        }
+    }
+    0u32
+}
+
+pub fn add_cart_item(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid: str, raw_part: str, qty: u32) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if qty == 0u32 { return false }
+    // Verify part against live bsqlite index so cart truth is always DB-backed
+    let (_, sku) = match load_live_sku_by_part(mut db, idx, raw_part) {
+        .Some(pair) => pair,
+        .None => return false,
+    }
+    let canon_part = sku.part_number
+    try {
+        db.transaction({ mut tx =>
+            let existing = tx.query_params(
+                "SELECT qty FROM cart_items WHERE session_id = ? AND part_number = ?;",
+                [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part)],
+            )?
+            if existing.len() > 0u64 {
+                let cur_q: i64 = if existing.cell(0u64, 0u64) is .Some(v) { v.as_i64() ?? 0i64 } else { 0i64 }
+                let next_q = cur_q + qty.to_i64()
+                let _ = tx.exec_params(
+                    "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
+                    [bsqlite.OwnedVal.Int(next_q), bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part)],
+                )?
+            } else {
+                let _ = tx.exec_params(
+                    "INSERT INTO cart_items (session_id, part_number, qty) VALUES (?, ?, ?);",
+                    [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part), bsqlite.OwnedVal.Int(qty.to_i64())],
+                )?
+            }
+            true
+        })?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (add_cart_item): ${bsqlite.error_text(e)}")
+            false
+        }
+    }
+}
+
+pub fn update_cart_item(mut db: bsqlite.Database, sid: str, part: str, qty: u32) needs { std.sys.Fs, std.sys.Stdio } {
+    let key = std.text.ascii_upper_str(std.text.trim(part))
+    if qty == 0u32 {
+        try {
+            let _ = db.exec_params(
+                "DELETE FROM cart_items WHERE session_id = ? AND part_number = ?;",
+                [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(key)],
+            )?
+        } catch {
+            e => std.sys.Stdio.eprintln("bsqlite error (delete cart_item): ${bsqlite.error_text(e)}")
+        }
+    } else {
+        try {
+            let _ = db.exec_params(
+                "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
+                [bsqlite.OwnedVal.Int(qty.to_i64()), bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(key)],
+            )?
+        } catch {
+            e => std.sys.Stdio.eprintln("bsqlite error (update cart_item): ${bsqlite.error_text(e)}")
+        }
+    }
+}
+
+pub fn clear_cart(mut db: bsqlite.Database, sid: str) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let _ = db.exec_params("DELETE FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(sid)])?
+    } catch {
+        e => std.sys.Stdio.eprintln("bsqlite error (clear_cart): ${bsqlite.error_text(e)}")
+    }
+}
+
+pub fn load_cart_lines(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid: str) -> Vec<catalog.CartLine> needs { std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<catalog.CartLine> = []
+    let rs = try {
+        db.query_params("SELECT part_number, qty FROM cart_items WHERE session_id = ? ORDER BY part_number ASC;", [bsqlite.OwnedVal.text(sid)])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (load_cart_lines): ${bsqlite.error_text(e)}")
+            return out
+        }
+    }
+    for r in 0u64..rs.len() {
+        let row = rs.rows[r]
+        let part = row.vals[0u64].as_str() ?? ""
+        let qty_i = row.vals[1u64].as_i64() ?? 0i64
+        if qty_i <= 0i64 { continue }
+        let qty = qty_i.to_u32()
+        // Live price & stock read from bsqlite
+        if load_live_sku_by_part(mut db, idx, part) is .Some((_, s)) {
+            let cat = idx.cats[s.cat_idx.to_u64()]
+            let sub = idx.subs[s.sub_idx.to_u64()]
+            let unit_c = if qty >= 10u32 {
+                (s.price_cents * 85u32) / 100u32
+            } else if qty >= 5u32 {
+                (s.price_cents * 92u32) / 100u32
+            } else {
+                s.price_cents
+            }
+            out.push(catalog.CartLine {
+                part_number: s.part_number.clone(),
+                title: s.title.clone(),
+                cat_slug: cat.slug.clone(),
+                sub_slug: sub.slug.clone(),
+                size_label: s.size_label.clone(),
+                material: s.material.clone(),
+                pack_qty: s.pack_qty,
+                unit_price_cents: unit_c,
+                qty: qty,
+                line_total_cents: unit_c * qty,
+                in_stock: s.in_stock,
+            })
+        }
+    }
+    out
+}
+
+pub fn create_order(
+    mut db: bsqlite.Database,
+    idx: catalog.CatalogIndex,
+    sid: str,
+    input: CheckoutInput,
+) -> Option<catalog.OrderRecord> needs { std.sys.Fs, std.sys.Stdio } {
+    let lines = load_cart_lines(mut db, idx, sid)
+    if lines.is_empty() {
+        return Option<catalog.OrderRecord>.None
+    }
+
+    let subtotal: u32 = 0u32
+    for i in 0u64..lines.len() {
+        subtotal = subtotal + lines[i].line_total_cents
+    }
+    let shipping: u32 = if subtotal >= 15000u32 { 0u32 } else { 995u32 }
+    let tax: u32 = (subtotal * 7u32) / 100u32
+    let total: u32 = subtotal + shipping + tax
+    let created = "Same-Day Dispatch"
+
+    try {
+        let ord = db.transaction({ mut tx =>
+            let cnt_rs = tx.query("SELECT COUNT(*) FROM orders;")?
+            let seq: i64 = if cnt_rs.len() > 0u64 {
+                if cnt_rs.cell(0u64, 0u64) is .Some(v) { v.as_i64() ?? 0i64 } else { 0i64 }
+            } else {
+                0i64
+            }
+            let code = "MC-${10001i64 + seq}"
+
+            let _ = tx.exec_params(
+                "INSERT INTO orders (order_code, session_id, created_at, po_number, customer_name, company, address, shipping_method, payment_method, subtotal_cents, shipping_cents, tax_cents, total_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                [
+                    bsqlite.OwnedVal.text(code),
+                    bsqlite.OwnedVal.text(sid),
+                    bsqlite.OwnedVal.text(created),
+                    bsqlite.OwnedVal.text(input.po_number),
+                    bsqlite.OwnedVal.text(input.customer_name),
+                    bsqlite.OwnedVal.text(input.company),
+                    bsqlite.OwnedVal.text(input.address),
+                    bsqlite.OwnedVal.text(input.shipping_method),
+                    bsqlite.OwnedVal.text(input.payment_method),
+                    bsqlite.OwnedVal.Int(subtotal.to_i64()),
+                    bsqlite.OwnedVal.Int(shipping.to_i64()),
+                    bsqlite.OwnedVal.Int(tax.to_i64()),
+                    bsqlite.OwnedVal.Int(total.to_i64()),
+                ],
+            )?
+
+            let ord_lines: Vec<catalog.OrderLine> = []
+            for i in 0u64..lines.len() {
+                let ln = lines[i]
+                let _ = tx.exec_params(
+                    "INSERT INTO order_items (order_code, part_number, title, pack_qty, unit_price_cents, qty, line_total_cents) VALUES (?, ?, ?, ?, ?, ?, ?);",
+                    [
+                        bsqlite.OwnedVal.text(code),
+                        bsqlite.OwnedVal.text(ln.part_number),
+                        bsqlite.OwnedVal.text(ln.title),
+                        bsqlite.OwnedVal.Int(ln.pack_qty.to_i64()),
+                        bsqlite.OwnedVal.Int(ln.unit_price_cents.to_i64()),
+                        bsqlite.OwnedVal.Int(ln.qty.to_i64()),
+                        bsqlite.OwnedVal.Int(ln.line_total_cents.to_i64()),
+                    ],
+                )?
+                ord_lines.push(catalog.OrderLine {
+                    part_number: ln.part_number.clone(),
+                    title: ln.title.clone(),
+                    pack_qty: ln.pack_qty,
+                    unit_price_cents: ln.unit_price_cents,
+                    qty: ln.qty,
+                    line_total_cents: ln.line_total_cents,
+                })
+            }
+
+            let _ = tx.exec_params("DELETE FROM cart_items WHERE session_id = ?;", [bsqlite.OwnedVal.text(sid)])?
+
+            catalog.OrderRecord {
+                order_code: code,
+                created_at: created,
+                po_number: input.po_number.clone(),
+                customer_name: input.customer_name.clone(),
+                company: input.company.clone(),
+                address: input.address.clone(),
+                shipping_method: input.shipping_method.clone(),
+                payment_method: input.payment_method.clone(),
+                subtotal_cents: subtotal,
+                shipping_cents: shipping,
+                tax_cents: tax,
+                total_cents: total,
+                lines: ord_lines,
+            }
+        })?
+        Option<catalog.OrderRecord>.Some(ord)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (create_order): ${bsqlite.error_text(e)}")
+            Option<catalog.OrderRecord>.None
+        }
+    }
+}
+
+/// Loads an order ONLY if it belongs to the requesting session/account (prevents IDOR across shoppers!).
+pub fn load_order_for_session(mut db: bsqlite.Database, code: str, sid: str) -> Option<catalog.OrderRecord> needs { std.sys.Fs, std.sys.Stdio } {
+    let rs = try {
+        db.query_params(
+            "SELECT order_code, created_at, po_number, customer_name, company, address, shipping_method, payment_method, subtotal_cents, shipping_cents, tax_cents, total_cents FROM orders WHERE order_code = ? AND session_id = ?;",
+            [bsqlite.OwnedVal.text(code), bsqlite.OwnedVal.text(sid)],
+        )?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (load_order_for_session): ${bsqlite.error_text(e)}")
+            return Option<catalog.OrderRecord>.None
+        }
+    }
+    if rs.len() == 0u64 { return Option<catalog.OrderRecord>.None }
+    let r = rs.rows[0u64]
+
+    let irs = try {
+        db.query_params("SELECT part_number, title, pack_qty, unit_price_cents, qty, line_total_cents FROM order_items WHERE order_code = ?;", [bsqlite.OwnedVal.text(code)])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (load_order items): ${bsqlite.error_text(e)}")
+            return Option<catalog.OrderRecord>.None
+        }
+    }
+    let lines: Vec<catalog.OrderLine> = []
+    for i in 0u64..irs.len() {
+        let ir = irs.rows[i]
+        lines.push(catalog.OrderLine {
+            part_number: ir.vals[0u64].as_str() ?? "",
+            title: ir.vals[1u64].as_str() ?? "",
+            pack_qty: (ir.vals[2u64].as_i64() ?? 0i64).to_u32(),
+            unit_price_cents: (ir.vals[3u64].as_i64() ?? 0i64).to_u32(),
+            qty: (ir.vals[4u64].as_i64() ?? 0i64).to_u32(),
+            line_total_cents: (ir.vals[5u64].as_i64() ?? 0i64).to_u32(),
+        })
+    }
+
+    Option<catalog.OrderRecord>.Some(catalog.OrderRecord {
+        order_code: r.vals[0u64].as_str() ?? "",
+        created_at: r.vals[1u64].as_str() ?? "",
+        po_number: r.vals[2u64].as_str() ?? "",
+        customer_name: r.vals[3u64].as_str() ?? "",
+        company: r.vals[4u64].as_str() ?? "",
+        address: r.vals[5u64].as_str() ?? "",
+        shipping_method: r.vals[6u64].as_str() ?? "",
+        payment_method: r.vals[7u64].as_str() ?? "",
+        subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u32(),
+        shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u32(),
+        tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u32(),
+        total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u32(),
+        lines: lines,
+    })
+}
+
+pub fn list_orders(mut db: bsqlite.Database, sid: str) -> Vec<catalog.OrderRecord> needs { std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<catalog.OrderRecord> = []
+    let rs = try {
+        db.query_params("SELECT order_code, created_at, po_number, customer_name, company, address, shipping_method, payment_method, subtotal_cents, shipping_cents, tax_cents, total_cents FROM orders WHERE session_id = ? ORDER BY order_code DESC;", [bsqlite.OwnedVal.text(sid)])?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bsqlite error (list_orders): ${bsqlite.error_text(e)}")
+            return out
+        }
+    }
+    for i in 0u64..rs.len() {
+        let r = rs.rows[i]
+        out.push(catalog.OrderRecord {
+            order_code: r.vals[0u64].as_str() ?? "",
+            created_at: r.vals[1u64].as_str() ?? "",
+            po_number: r.vals[2u64].as_str() ?? "",
+            customer_name: r.vals[3u64].as_str() ?? "",
+            company: r.vals[4u64].as_str() ?? "",
+            address: r.vals[5u64].as_str() ?? "",
+            shipping_method: r.vals[6u64].as_str() ?? "",
+            payment_method: r.vals[7u64].as_str() ?? "",
+            subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u32(),
+            shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u32(),
+            tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u32(),
+            total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u32(),
+            lines: [],
+        })
+    }
+    out
+}

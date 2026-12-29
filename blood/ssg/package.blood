@@ -1,0 +1,13 @@
+/// Static site generator using blood-web (web_build.Site) for home page and 12 category hubs.
+Package {
+    name: "ssg"
+    src: "."
+    entry: "ssg.main"
+    deps: [
+        Dep { name: "web", caps: [] }
+        Dep { name: "web_build", caps: [.Fs, .Stdio] }
+        Dep { name: "catalog", caps: [] }
+    ]
+    caps: [.Fs, .Stdio, .Env]
+    test_caps: []
+}

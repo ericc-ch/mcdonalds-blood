@@ -1,0 +1,21 @@
+Workspace {
+    members: [
+        "vendor/web",
+        "vendor/web_build",
+        "blood/catalog",
+        "blood/ssg",
+        "blood/server",
+    ]
+    default: [
+        "vendor/web",
+        "vendor/web_build",
+        "blood/catalog",
+        "blood/ssg",
+        "blood/server",
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

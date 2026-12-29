@@ -1,0 +1,138 @@
+/// Technical engineering line-drawing SVGs and dimensioned CAD schematics rendered via blood-web.
+namespace catalog
+
+/// Compact 64x48 technical line-drawing icon for category hubs, subcategory tiles, and table thumbnails.
+pub fn draw_tech_icon(kind: str, cls: str, mut v: web.View<web.NoMsg>) {
+    v.svg("0 0 64 48") { v =>
+        v.class(cls)
+        v.aria_hidden()
+        if kind == "screw" {
+            // Socket head cap screw profile + thread hatching
+            v.svg_rect { v => v.attr("x", "8"); v.attr("y", "12"); v.attr("width", "12"); v.attr("height", "24"); v.attr("rx", "1"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_line { v => v.attr("x1", "11"); v.attr("y1", "18"); v.attr("x2", "17"); v.attr("y2", "18"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.4") }
+            v.svg_line { v => v.attr("x1", "11"); v.attr("y1", "30"); v.attr("x2", "17"); v.attr("y2", "30"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.4") }
+            v.svg_rect { v => v.attr("x", "20"); v.attr("y", "18"); v.attr("width", "36"); v.attr("height", "12"); v.attr("fill", "#f8faf8"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_path_with("M28 18 L25 30 M33 18 L30 30 M38 18 L35 30 M43 18 L40 30 M48 18 L45 30 M53 18 L50 30") { v => v.attr("stroke", "#526055"); v.attr("stroke-width", "1.2"); v.attr("fill", "none") }
+        } else if kind == "bolt" {
+            // Hex head bolt
+            v.svg_rect { v => v.attr("x", "8"); v.attr("y", "10"); v.attr("width", "11"); v.attr("height", "28"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_line { v => v.attr("x1", "8"); v.attr("y1", "17"); v.attr("x2", "19"); v.attr("y2", "17"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.2") }
+            v.svg_line { v => v.attr("x1", "8"); v.attr("y1", "31"); v.attr("x2", "19"); v.attr("y2", "31"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.2") }
+            v.svg_rect { v => v.attr("x", "19"); v.attr("y", "18"); v.attr("width", "37"); v.attr("height", "12"); v.attr("fill", "#f8faf8"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_path_with("M35 18 L32 30 M40 18 L37 30 M45 18 L42 30 M50 18 L47 30 M54 18 L51 30") { v => v.attr("stroke", "#006837"); v.attr("stroke-width", "1.2"); v.attr("fill", "none") }
+        } else if kind == "nut" {
+            // Hex nut front + side
+            v.svg_path_with("M20 8 L36 8 L44 24 L36 40 L20 40 L12 24 Z") { v => v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_circle { v => v.attr("cx", "28"); v.attr("cy", "24"); v.attr("r", "9"); v.attr("fill", "#ffffff"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "28"); v.attr("cy", "24"); v.attr("r", "6"); v.attr("fill", "none"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.1"); v.attr("stroke-dasharray", "3 2") }
+            v.svg_rect { v => v.attr("x", "48"); v.attr("y", "10"); v.attr("width", "9"); v.attr("height", "28"); v.attr("fill", "#f8faf8"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.4") }
+        } else if kind == "washer" {
+            v.svg_circle { v => v.attr("cx", "28"); v.attr("cy", "24"); v.attr("r", "16"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_circle { v => v.attr("cx", "28"); v.attr("cy", "24"); v.attr("r", "7"); v.attr("fill", "#ffffff"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_rect { v => v.attr("x", "50"); v.attr("y", "8"); v.attr("width", "4"); v.attr("height", "32"); v.attr("fill", "#006837"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.2") }
+        } else if kind == "bar" || kind == "sheet" {
+            // Isometric bar stock
+            v.svg_path_with("M10 30 L38 12 L54 18 L26 36 Z") { v => v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_path_with("M10 30 L10 38 L26 44 L54 26 L54 18 L26 36 Z") { v => v.attr("fill", "#dce3dd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_line { v => v.attr("x1", "26"); v.attr("y1", "36"); v.attr("x2", "26"); v.attr("y2", "44"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.4") }
+        } else if kind == "rod" || kind == "hexbar" || kind == "tube" {
+            v.svg_path_with("M14 14 L50 14 L50 34 L14 34 Z") { v => v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "14"); v.attr("cy", "24"); v.attr("r", "10"); v.attr("fill", "#dce3dd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "14"); v.attr("cy", "24"); v.attr("r", "4"); v.attr("fill", "#ffffff"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.3") }
+        } else if kind == "fitting" {
+            // 90-degree NPT elbow fitting
+            v.svg_path_with("M12 12 L34 12 C42 12 46 16 46 24 L46 38 L32 38 L32 26 L12 26 Z") { v => v.attr("fill", "#f3ede0"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_rect { v => v.attr("x", "8"); v.attr("y", "10"); v.attr("width", "6"); v.attr("height", "18"); v.attr("fill", "#e4d8bd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.4") }
+            v.svg_rect { v => v.attr("x", "30"); v.attr("y", "36"); v.attr("width", "18"); v.attr("height", "6"); v.attr("fill", "#e4d8bd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.4") }
+        } else if kind == "valve" {
+            v.svg_path_with("M10 18 L28 28 L10 38 Z M54 18 L36 28 L54 38 Z") { v => v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "28"); v.attr("r", "6"); v.attr("fill", "#f3ede0"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_line { v => v.attr("x1", "32"); v.attr("y1", "22"); v.attr("x2", "32"); v.attr("y2", "10"); v.attr("stroke", "#243026"); v.attr("stroke-width", "2") }
+            v.svg_line { v => v.attr("x1", "24"); v.attr("y1", "10"); v.attr("x2", "48"); v.attr("y2", "10"); v.attr("stroke", "#006837"); v.attr("stroke-width", "3") }
+        } else if kind == "bearing" || kind == "bushing" || kind == "collar" {
+            // Precision deep-groove ball bearing cross section
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "18"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "13"); v.attr("fill", "#ffffff"); v.attr("stroke", "#526055"); v.attr("stroke-width", "1.2") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "8"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "5"); v.attr("fill", "#ffffff"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.3") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "13.5"); v.attr("r", "2.1"); v.attr("fill", "#006837") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "34.5"); v.attr("r", "2.1"); v.attr("fill", "#006837") }
+            v.svg_circle { v => v.attr("cx", "21.5"); v.attr("cy", "24"); v.attr("r", "2.1"); v.attr("fill", "#006837") }
+            v.svg_circle { v => v.attr("cx", "42.5"); v.attr("cy", "24"); v.attr("r", "2.1"); v.attr("fill", "#006837") }
+        } else if kind == "gear" {
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "15"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "3"); v.attr("stroke-dasharray", "4 2.5") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "10"); v.attr("fill", "#f8faf8"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.4") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "4"); v.attr("fill", "#ffffff"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.6") }
+        } else if kind == "oring" {
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "15"); v.attr("fill", "none"); v.attr("stroke", "#243026"); v.attr("stroke-width", "5.5") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "15"); v.attr("fill", "none"); v.attr("stroke", "#6b776e"); v.attr("stroke-width", "1.2"); v.attr("stroke-dasharray", "6 4") }
+        } else if kind == "endmill" {
+            v.svg_rect { v => v.attr("x", "8"); v.attr("y", "18"); v.attr("width", "20"); v.attr("height", "12"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_rect { v => v.attr("x", "28"); v.attr("y", "17"); v.attr("width", "28"); v.attr("height", "14"); v.attr("fill", "#dce3dd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_path_with("M32 17 L39 31 M40 17 L47 31 M48 17 L55 31") { v => v.attr("stroke", "#006837"); v.attr("stroke-width", "1.6"); v.attr("fill", "none") }
+        } else if kind == "extrusion" {
+            // T-slot cross section
+            v.svg_rect { v => v.attr("x", "16"); v.attr("y", "8"); v.attr("width", "32"); v.attr("height", "32"); v.attr("rx", "2"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "24"); v.attr("r", "5"); v.attr("fill", "#ffffff"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.5") }
+            v.svg_rect { v => v.attr("x", "29"); v.attr("y", "8"); v.attr("width", "6"); v.attr("height", "6"); v.attr("fill", "#ffffff") }
+            v.svg_rect { v => v.attr("x", "29"); v.attr("y", "34"); v.attr("width", "6"); v.attr("height", "6"); v.attr("fill", "#ffffff") }
+            v.svg_rect { v => v.attr("x", "16"); v.attr("y", "21"); v.attr("width", "6"); v.attr("height", "6"); v.attr("fill", "#ffffff") }
+            v.svg_rect { v => v.attr("x", "42"); v.attr("y", "21"); v.attr("width", "6"); v.attr("height", "6"); v.attr("fill", "#ffffff") }
+        } else if kind == "spring" {
+            v.svg_path_with("M10 14 L10 34 M54 14 L54 34 M10 16 L18 32 L26 16 L34 32 L42 16 L50 32 L54 24") { v => v.attr("fill", "none"); v.attr("stroke", "#243026"); v.attr("stroke-width", "2"); v.attr("stroke-linejoin", "round") }
+            v.svg_line { v => v.attr("x1", "8"); v.attr("y1", "10"); v.attr("x2", "56"); v.attr("y2", "10"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1"); v.attr("stroke-dasharray", "2 2") }
+        } else if kind == "gauge" {
+            v.svg_circle { v => v.attr("cx", "32"); v.attr("cy", "22"); v.attr("r", "15"); v.attr("fill", "#ffffff"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.8") }
+            v.svg_line { v => v.attr("x1", "32"); v.attr("y1", "22"); v.attr("x2", "41"); v.attr("y2", "14"); v.attr("stroke", "#006837"); v.attr("stroke-width", "2") }
+            v.svg_rect { v => v.attr("x", "28"); v.attr("y", "37"); v.attr("width", "8"); v.attr("height", "7"); v.attr("fill", "#e4d8bd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.4") }
+        } else if kind == "electrical" {
+            v.svg_rect { v => v.attr("x", "12"); v.attr("y", "10"); v.attr("width", "40"); v.attr("height", "28"); v.attr("rx", "2"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "22"); v.attr("cy", "24"); v.attr("r", "5"); v.attr("fill", "#ffffff"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "42"); v.attr("cy", "24"); v.attr("r", "5"); v.attr("fill", "#ffffff"); v.attr("stroke", "#006837"); v.attr("stroke-width", "1.5") }
+            v.svg_line { v => v.attr("x1", "27"); v.attr("y1", "24"); v.attr("x2", "37"); v.attr("y2", "24"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+        } else if kind == "bottle" {
+            v.svg_rect { v => v.attr("x", "26"); v.attr("y", "6"); v.attr("width", "12"); v.attr("height", "8"); v.attr("fill", "#006837"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.3") }
+            v.svg_rect { v => v.attr("x", "20"); v.attr("y", "14"); v.attr("width", "24"); v.attr("height", "28"); v.attr("rx", "2"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_rect { v => v.attr("x", "23"); v.attr("y", "21"); v.attr("width", "18"); v.attr("height", "12"); v.attr("fill", "#ffffff"); v.attr("stroke", "#526055"); v.attr("stroke-width", "1") }
+        } else {
+            // Clamp / cylinder / workholding
+            v.svg_rect { v => v.attr("x", "10"); v.attr("y", "28"); v.attr("width", "44"); v.attr("height", "10"); v.attr("fill", "#eef1ee"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.6") }
+            v.svg_path_with("M18 28 L26 12 L48 16 L46 22 L28 18 L24 28 Z") { v => v.attr("fill", "#dce3dd"); v.attr("stroke", "#243026"); v.attr("stroke-width", "1.5") }
+            v.svg_circle { v => v.attr("cx", "26"); v.attr("cy", "15"); v.attr("r", "2.5"); v.attr("fill", "#006837") }
+        }
+    }
+}
+
+/// Large dimensioned CAD engineering drawing for Product Detail Pages (/p/{part}).
+pub fn draw_cad_schematic(s: Sku, sub: Subcategory, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("cad-box")
+        v.div { v =>
+            v.class("cad-box__bar")
+            v.span { v => v.class("cad-box__tag"); v.text("2D Technical Drawing · ${s.part_number}") }
+            v.span { v => v.class("cad-box__sys"); v.text("${s.system} · Scale NTS") }
+        }
+        v.div { v =>
+            v.class("cad-box__canvas")
+            draw_tech_icon(sub.drawing_kind, "cad-box__svg", mut v)
+        }
+        v.div { v =>
+            v.class("cad-box__dims")
+            v.div { v =>
+                v.class("cad-dim")
+                v.span { v => v.class("cad-dim__k"); v.text(sub.size_label) }
+                v.span { v => v.class("cad-dim__v"); v.text(s.size_label) }
+            }
+            v.div { v =>
+                v.class("cad-dim")
+                v.span { v => v.class("cad-dim__k"); v.text(sub.length_label) }
+                v.span { v => v.class("cad-dim__v"); v.text(s.length_label) }
+            }
+            v.div { v =>
+                v.class("cad-dim")
+                v.span { v => v.class("cad-dim__k"); v.text("Material") }
+                v.span { v => v.class("cad-dim__v"); v.text(s.material) }
+            }
+        }
+    }
+}

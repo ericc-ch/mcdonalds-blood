@@ -1,0 +1,900 @@
+/// Core industrial catalog schema, 1,000,000-SKU compact parametric generator, auth/typeahead models, and formatting helpers.
+namespace catalog
+
+pub const TOTAL_SKUS: u32 = 1000000u32
+
+/// Exact SKU count per subcategory (16 × 20,834 + 32 × 20,833 = 1,000,000 SKUs).
+pub fn sub_sku_count(sub_idx: u16) -> u32 {
+    if sub_idx < 16u16 { 20834u32 } else { 20833u32 }
+}
+
+pub struct Category {
+    pub idx: u16
+    pub slug: str
+    pub name: str
+    pub short_name: str
+    pub summary: str
+    pub photo_url: str
+    pub drawing_kind: str
+}
+
+pub struct Subcategory {
+    pub idx: u16
+    pub cat_idx: u16
+    pub cat_slug: str
+    pub slug: str
+    pub name: str
+    pub tagline: str
+    pub spec_a_label: str
+    pub spec_b_label: str
+    pub size_label: str
+    pub length_label: str
+    pub drawing_kind: str
+    pub part_prefix: str
+}
+
+pub struct Sku {
+    pub id: u32
+    pub part_number: str
+    pub cat_idx: u16
+    pub sub_idx: u16
+    pub title: str
+    pub system: str
+    pub material: str
+    pub finish: str
+    pub size_label: str
+    pub size_mm_x100: u32
+    pub length_label: str
+    pub length_mm_x100: u32
+    pub spec_a: str
+    pub spec_b: str
+    pub pack_qty: u32
+    pub price_cents: u32
+    pub in_stock: bool
+    pub cad_available: bool
+    pub search_blob: str
+}
+
+pub struct FilterQuery {
+    pub q: str
+    pub cat_slug: str
+    pub sub_slug: str
+    pub system: str
+    pub material: str
+    pub size: str
+    pub spec_a: str
+    pub finish: str
+    pub in_stock_only: bool
+    pub sort: str
+    pub page: u32
+}
+
+pub fn FilterQuery.empty() -> FilterQuery {
+    FilterQuery {
+        q: "",
+        cat_slug: "",
+        sub_slug: "",
+        system: "",
+        material: "",
+        size: "",
+        spec_a: "",
+        finish: "",
+        in_stock_only: false,
+        sort: "default",
+        page: 1u32,
+    }
+}
+
+pub struct FacetOption {
+    pub label: str
+    pub value: str
+    pub count: u32
+    pub active: bool
+}
+
+pub struct FacetGroup {
+    pub key: str
+    pub title: str
+    pub options: Vec<FacetOption>
+}
+
+pub struct ParsedSearch {
+    pub raw: str
+    pub tokens: Vec<str>
+    pub exact_part: str
+    pub unit_hint: str
+    pub target_mm_x100: u32
+    pub want_system: str
+}
+
+pub struct FilterResult {
+    pub total_matches: u32
+    pub page: u32
+    pub page_size: u32
+    pub total_pages: u32
+    pub sku_indices: Vec<u32>
+    pub facets: Vec<FacetGroup>
+    pub exact_part_idx: Option<u32>
+    pub parsed_hint: str
+}
+
+pub struct CartLine {
+    pub part_number: str
+    pub title: str
+    pub cat_slug: str
+    pub sub_slug: str
+    pub size_label: str
+    pub material: str
+    pub pack_qty: u32
+    pub unit_price_cents: u32
+    pub qty: u32
+    pub line_total_cents: u32
+    pub in_stock: bool
+}
+
+pub struct OrderLine {
+    pub part_number: str
+    pub title: str
+    pub pack_qty: u32
+    pub unit_price_cents: u32
+    pub qty: u32
+    pub line_total_cents: u32
+}
+
+pub struct OrderRecord {
+    pub order_code: str
+    pub created_at: str
+    pub po_number: str
+    pub customer_name: str
+    pub company: str
+    pub address: str
+    pub shipping_method: str
+    pub payment_method: str
+    pub subtotal_cents: u32
+    pub shipping_cents: u32
+    pub tax_cents: u32
+    pub total_cents: u32
+    pub lines: Vec<OrderLine>
+}
+
+pub struct QuickOrderReport {
+    pub added_count: u32
+    pub added_parts: Vec<str>
+    pub missing_parts: Vec<str>
+    pub raw_input: str
+}
+
+pub struct UserAccount {
+    pub id: i64
+    pub email: str
+    pub name: str
+    pub company: str
+    pub created_at: str
+}
+
+pub struct RegisterInput {
+    pub email: str
+    pub name: str
+    pub company: str
+    pub password: str
+}
+
+@derive(std.Json)
+pub struct SuggestItem {
+    pub kind: str
+    pub label: str
+    pub sublabel: str
+    pub url: str
+    pub part_number: str
+    pub price: str
+    pub sub_idx: u16
+}
+
+@derive(std.Json)
+pub struct SuggestResponse {
+    pub query: str
+    pub suggestions: Vec<SuggestItem>
+}
+
+@derive(std.Json)
+pub struct SessionInfo {
+    pub logged_in: bool
+    pub user_name: str
+    pub user_email: str
+    pub cart_count: u32
+}
+
+pub struct CatalogDicts {
+    pub mat_names: Vec<str>
+    pub mat_by_name: std.Map<str, u16>
+    pub fin_names: Vec<str>
+    pub fin_by_name: std.Map<str, u16>
+    pub size_names: Vec<str>
+    pub size_mm: Vec<u32>
+    pub size_aliases: Vec<str>
+    pub size_by_name: std.Map<str, u16>
+    pub len_names: Vec<str>
+    pub len_mm: Vec<u32>
+    pub len_aliases: Vec<str>
+    pub spec_a_names: Vec<str>
+    pub spec_a_by_name: std.Map<str, u16>
+    pub spec_b_names: Vec<str>
+}
+
+pub struct CompactCatalogCols {
+    pub sku_sub: Vec<u8>
+    pub sku_sys: Vec<u8>
+    pub sku_mat: Vec<u16>
+    pub sku_fin: Vec<u16>
+    pub sku_size: Vec<u16>
+    pub sku_len: Vec<u16>
+    pub sku_spec_a: Vec<u16>
+    pub sku_spec_b: Vec<u16>
+    pub sku_pack: Vec<u16>
+    pub sku_price: Vec<u32>
+    pub sku_flags: Vec<u8>
+    pub sku_part_num: Vec<u32>
+}
+
+pub fn format_price(cents: u32) -> str {
+    let dollars = cents / 100u32
+    let rem = cents % 100u32
+    if rem < 10u32 {
+        "$$${dollars}.0${rem}"
+    } else {
+        "$$${dollars}.${rem}"
+    }
+}
+
+pub fn format_unit_price(pack_cents: u32, pack_qty: u32) -> str {
+    if pack_qty <= 1u32 {
+        return format_price(pack_cents)
+    }
+    let each = pack_cents / pack_qty
+    format_price(each)
+}
+
+priv fn pad3(n: u32) -> str {
+    if n < 10u32 {
+        "00${n}"
+    } else if n < 100u32 {
+        "0${n}"
+    } else {
+        "${n}"
+    }
+}
+
+pub fn format_count(n: u32) -> str {
+    if n < 1000u32 {
+        return "$n"
+    }
+    if n < 1000000u32 {
+        let k = n / 1000u32
+        let rem = n % 1000u32
+        return "${k},${pad3(rem)}"
+    }
+    let m = n / 1000000u32
+    let k = (n / 1000u32) % 1000u32
+    let rem = n % 1000u32
+    "${m},${pad3(k)},${pad3(rem)}"
+}
+
+pub fn build_categories() -> Vec<Category> {
+    [
+        Category {
+            idx: 0u16,
+            slug: "fasteners",
+            name: "Fastening & Joining",
+            short_name: "Fasteners",
+            summary: "Socket head cap screws, hex bolts, lock nuts, washers, and retaining hardware in inch and metric sizes.",
+            photo_url: "/img/fasteners.jpg",
+            drawing_kind: "screw",
+        },
+        Category {
+            idx: 1u16,
+            slug: "raw-materials",
+            name: "Raw Materials",
+            short_name: "Raw Materials",
+            summary: "Precision-cut 6061/7075 aluminum bar, 304/316 stainless rod, C360 brass stock, and machinable engineering plastics.",
+            photo_url: "/img/raw-metals.jpg",
+            drawing_kind: "bar",
+        },
+        Category {
+            idx: 2u16,
+            slug: "pipe-tubing",
+            name: "Pipe, Tubing, Hose & Fittings",
+            short_name: "Pipe & Fittings",
+            summary: "NPT brass and 316 stainless pipe fittings, compression tube fittings, ball valves, and chemical-resistant tubing.",
+            photo_url: "/img/pipe-fittings.jpg",
+            drawing_kind: "fitting",
+        },
+        Category {
+            idx: 3u16,
+            slug: "power-transmission",
+            name: "Power Transmission & Bearings",
+            short_name: "Bearings & Gears",
+            summary: "ABEC-rated deep-groove ball bearings, SAE 841 bronze sleeve bushings, clamping shaft collars, and machined spur gears.",
+            photo_url: "/img/bearings-gears.jpg",
+            drawing_kind: "bearing",
+        },
+        Category {
+            idx: 4u16,
+            slug: "pneumatics",
+            name: "Pneumatics & Hydraulics",
+            short_name: "Pneumatics",
+            summary: "Quick-disconnect air couplings, NFPA tie-rod cylinders, liquid-filled pressure gauges, and FRL air regulators.",
+            photo_url: "",
+            drawing_kind: "valve",
+        },
+        Category {
+            idx: 5u16,
+            slug: "electrical",
+            name: "Electrical & Lighting",
+            short_name: "Electrical",
+            summary: "DIN-rail terminal blocks, UL-listed hook-up wire and multi-conductor cable, fuses, and sealed industrial switches.",
+            photo_url: "",
+            drawing_kind: "electrical",
+        },
+        Category {
+            idx: 6u16,
+            slug: "sealing",
+            name: "Sealing & O-Rings",
+            short_name: "Sealing",
+            summary: "AS568 dash-number Viton and Buna-N O-rings, rotary shaft oil seals, PTFE flange gaskets, and braid packing.",
+            photo_url: "",
+            drawing_kind: "oring",
+        },
+        Category {
+            idx: 7u16,
+            slug: "cutting-tools",
+            name: "Abrading, Drilling & Cutting",
+            short_name: "Cutting Tools",
+            summary: "Solid carbide end mills, cobalt jobber drill bits, spiral-point threading taps, and precision deburring blades.",
+            photo_url: "",
+            drawing_kind: "endmill",
+        },
+        Category {
+            idx: 8u16,
+            slug: "framing",
+            name: "Structural Framing & Extrusions",
+            short_name: "T-Slot Framing",
+            summary: "T-slotted 6105-T5 aluminum extrusions, corner gusset brackets, profile linear rails, and vibration-damping mounts.",
+            photo_url: "",
+            drawing_kind: "extrusion",
+        },
+        Category {
+            idx: 9u16,
+            slug: "adhesives",
+            name: "Adhesives, Tapes & Lubricants",
+            short_name: "Adhesives & Tapes",
+            summary: "Anaerobic threadlockers, structural two-part epoxies, polyimide Kapton tapes, and ISO-grade synthetic machine oils.",
+            photo_url: "",
+            drawing_kind: "bottle",
+        },
+        Category {
+            idx: 10u16,
+            slug: "springs-motion",
+            name: "Springs & Linear Motion",
+            short_name: "Springs & Motion",
+            summary: "Music-wire and stainless compression springs, hook-end extension springs, torsion springs, and nitrogen gas struts.",
+            photo_url: "",
+            drawing_kind: "spring",
+        },
+        Category {
+            idx: 11u16,
+            slug: "safety-shop",
+            name: "Workholding, Safety & Shop",
+            short_name: "Workholding",
+            summary: "Hold-down toggle clamps, precision CNC machinist vises, ANSI Z87.1 eyewear, and chemical-resistant shop gloves.",
+            photo_url: "",
+            drawing_kind: "clamp",
+        },
+    ]
+}
+
+pub fn build_subcategories() -> Vec<Subcategory> {
+    [
+        // 0: Fasteners (4)
+        Subcategory { idx: 0u16, cat_idx: 0u16, cat_slug: "fasteners", slug: "socket-head-screws", name: "Socket Head Screws", tagline: "High-strength hex-drive cap, button, and flat-head screws", spec_a_label: "Head Style", spec_b_label: "Strength Class", size_label: "Thread Size", length_label: "Length", drawing_kind: "screw", part_prefix: "91251A" },
+        Subcategory { idx: 1u16, cat_idx: 0u16, cat_slug: "fasteners", slug: "hex-head-bolts", name: "Hex Head Bolts", tagline: "Structural and general-purpose hex cap screws and flange bolts", spec_a_label: "Thread Type", spec_b_label: "Grade", size_label: "Thread Size", length_label: "Length", drawing_kind: "bolt", part_prefix: "92865A" },
+        Subcategory { idx: 2u16, cat_idx: 0u16, cat_slug: "fasteners", slug: "nuts", name: "Hex & Lock Nuts", tagline: "Nylon-insert locknuts, distorted-thread, flange, and coupling nuts", spec_a_label: "Nut Style", spec_b_label: "Thread Fit", size_label: "Thread Size", length_label: "Height", drawing_kind: "nut", part_prefix: "90592A" },
+        Subcategory { idx: 3u16, cat_idx: 0u16, cat_slug: "fasteners", slug: "washers", name: "Flat & Lock Washers", tagline: "Precision shim, fender, split-lock, and Belleville disc washers", spec_a_label: "Washer Type", spec_b_label: "Thickness", size_label: "Screw Size", length_label: "Outer Dia.", drawing_kind: "washer", part_prefix: "92141A" },
+
+        // 1: Raw Materials (4)
+        Subcategory { idx: 4u16, cat_idx: 1u16, cat_slug: "raw-materials", slug: "aluminum-bar-sheet", name: "Aluminum Bar & Sheet", tagline: "6061-T6511 and 7075-T6 multipurpose machined bar and plate", spec_a_label: "Alloy / Temper", spec_b_label: "Profile", size_label: "Cross Section", length_label: "Length", drawing_kind: "bar", part_prefix: "8975K" },
+        Subcategory { idx: 5u16, cat_idx: 1u16, cat_slug: "raw-materials", slug: "stainless-steel-rod", name: "Stainless Steel Rod & Bar", tagline: "Precision-ground 303, 304, 316, and 17-4 PH round and flat stock", spec_a_label: "Alloy Grade", spec_b_label: "Tolerance", size_label: "Diameter", length_label: "Length", drawing_kind: "rod", part_prefix: "89535K" },
+        Subcategory { idx: 6u16, cat_idx: 1u16, cat_slug: "raw-materials", slug: "brass-bronze-stock", name: "Brass & Bronze Stock", tagline: "Free-machining C360 brass hex bar and C932 bearing bronze", spec_a_label: "Alloy", spec_b_label: "Shape", size_label: "Width / Dia.", length_label: "Length", drawing_kind: "hexbar", part_prefix: "8954K" },
+        Subcategory { idx: 7u16, cat_idx: 1u16, cat_slug: "raw-materials", slug: "engineering-plastics", name: "Engineering Plastics", tagline: "Delrin acetal, virgin PTFE, PEEK, polycarbonate, and UHMW sheets", spec_a_label: "Polymer", spec_b_label: "Max Temp", size_label: "Thickness", length_label: "Sheet Size", drawing_kind: "sheet", part_prefix: "8572K" },
+
+        // 2: Pipe & Tubing (4)
+        Subcategory { idx: 8u16, cat_idx: 2u16, cat_slug: "pipe-tubing", slug: "brass-pipe-fittings", name: "Brass Pipe Fittings", tagline: "High-pressure NPT elbows, tees, nipples, and reducing bushings", spec_a_label: "Fitting Shape", spec_b_label: "Max Pressure", size_label: "Pipe Size", length_label: "Length", drawing_kind: "fitting", part_prefix: "50785K" },
+        Subcategory { idx: 9u16, cat_idx: 2u16, cat_slug: "pipe-tubing", slug: "tube-fittings", name: "Compression Tube Fittings", tagline: "Double-ferrule 316 stainless and push-to-connect tube unions", spec_a_label: "Connection", spec_b_label: "Max Pressure", size_label: "Tube OD", length_label: "Port Size", drawing_kind: "fitting", part_prefix: "5182K" },
+        Subcategory { idx: 10u16, cat_idx: 2u16, cat_slug: "pipe-tubing", slug: "valves", name: "Ball & Needle Valves", tagline: "Full-port quarter-turn ball valves, check valves, and needle controls", spec_a_label: "Valve Type", spec_b_label: "Seal Material", size_label: "Pipe Size", length_label: "Max PSI", drawing_kind: "valve", part_prefix: "47865K" },
+        Subcategory { idx: 11u16, cat_idx: 2u16, cat_slug: "pipe-tubing", slug: "flexible-tubing", name: "Flexible Tubing & Hose", tagline: "PTFE, silicone, polyurethane, and braided stainless-lined hose", spec_a_label: "Flexibility", spec_b_label: "Temp Range", size_label: "Inner Dia.", length_label: "Coil Length", drawing_kind: "tube", part_prefix: "5233K" },
+
+        // 3: Power Transmission & Bearings (4)
+        Subcategory { idx: 12u16, cat_idx: 3u16, cat_slug: "power-transmission", slug: "ball-bearings", name: "Ball Bearings", tagline: "Sealed, shielded, flanged, and angular-contact precision ball bearings", spec_a_label: "Shield / Seal", spec_b_label: "ABEC Rating", size_label: "Shaft Dia.", length_label: "Outer Dia.", drawing_kind: "bearing", part_prefix: "60355K" },
+        Subcategory { idx: 13u16, cat_idx: 3u16, cat_slug: "power-transmission", slug: "sleeve-bushings", name: "Sleeve Bushings", tagline: "Oil-embedded SAE 841 bronze and PTFE-lined dry-running bearings", spec_a_label: "Bearing Style", spec_b_label: "Max PV", size_label: "Shaft Dia.", length_label: "Length", drawing_kind: "bushing", part_prefix: "6391K" },
+        Subcategory { idx: 14u16, cat_idx: 3u16, cat_slug: "power-transmission", slug: "shaft-collars", name: "Shaft Collars", tagline: "One-piece and two-piece clamping, threaded, and set-screw collars", spec_a_label: "Clamp Style", spec_b_label: "Bore Type", size_label: "Shaft Dia.", length_label: "Outer Dia.", drawing_kind: "collar", part_prefix: "6435K" },
+        Subcategory { idx: 15u16, cat_idx: 3u16, cat_slug: "power-transmission", slug: "spur-gears", name: "Spur & Bevel Gears", tagline: "20-degree pressure angle machined steel, acetal, and brass gears", spec_a_label: "Pitch / Module", spec_b_label: "Tooth Count", size_label: "Bore Dia.", length_label: "Pitch Dia.", drawing_kind: "gear", part_prefix: "6325K" },
+
+        // 4: Pneumatics & Hydraulics (4)
+        Subcategory { idx: 16u16, cat_idx: 4u16, cat_slug: "pneumatics", slug: "quick-disconnects", name: "Quick-Disconnect Couplings", tagline: "Industrial interchange, high-flow, and non-spill air/fluid couplers", spec_a_label: "Interchange", spec_b_label: "Flow Rate", size_label: "Port Size", length_label: "Max PSI", drawing_kind: "fitting", part_prefix: "6536K" },
+        Subcategory { idx: 17u16, cat_idx: 4u16, cat_slug: "pneumatics", slug: "air-cylinders", name: "Pneumatic Air Cylinders", tagline: "Double-acting round-body, compact, and NFPA tie-rod cylinders", spec_a_label: "Action", spec_b_label: "Mounting", size_label: "Bore Dia.", length_label: "Stroke", drawing_kind: "cylinder", part_prefix: "6498K" },
+        Subcategory { idx: 18u16, cat_idx: 4u16, cat_slug: "pneumatics", slug: "pressure-gauges", name: "Pressure Gauges", tagline: "Glycerin-filled stainless dial gauges and digital pressure sensors", spec_a_label: "Dial Size", spec_b_label: "Accuracy", size_label: "Connection", length_label: "Range", drawing_kind: "gauge", part_prefix: "4004K" },
+        Subcategory { idx: 19u16, cat_idx: 4u16, cat_slug: "pneumatics", slug: "regulators-filters", name: "Air Regulators & Filters", tagline: "Precision relieving regulators, coalescing filters, and FRL units", spec_a_label: "Filtration", spec_b_label: "Flow CFM", size_label: "Port Size", length_label: "Max PSI", drawing_kind: "valve", part_prefix: "4959K" },
+
+        // 5: Electrical & Lighting (4)
+        Subcategory { idx: 20u16, cat_idx: 5u16, cat_slug: "electrical", slug: "terminal-blocks", name: "DIN-Rail Terminal Blocks", tagline: "Screw-clamp, push-in spring, and fused control panel terminal blocks", spec_a_label: "Termination", spec_b_label: "Current Rating", size_label: "Wire Range", length_label: "Voltage", drawing_kind: "electrical", part_prefix: "7526K" },
+        Subcategory { idx: 21u16, cat_idx: 5u16, cat_slug: "electrical", slug: "wire-cable", name: "Wire & Control Cable", tagline: "PTFE hook-up wire, shielded VFD cable, and continuous-flex cord", spec_a_label: "Conductors", spec_b_label: "Insulation", size_label: "Wire Gauge", length_label: "Spool Length", drawing_kind: "tube", part_prefix: "7587K" },
+        Subcategory { idx: 22u16, cat_idx: 5u16, cat_slug: "electrical", slug: "circuit-protection", name: "Fuses & Breakers", tagline: "UL-listed DIN circuit breakers, fast-acting fuses, and surge blocks", spec_a_label: "Trip Curve", spec_b_label: "Interrupt", size_label: "Amp Rating", length_label: "Voltage", drawing_kind: "electrical", part_prefix: "7028K" },
+        Subcategory { idx: 23u16, cat_idx: 5u16, cat_slug: "electrical", slug: "industrial-switches", name: "Industrial Switches", tagline: "IP67 pushbuttons, limit switches, toggle switches, and E-stops", spec_a_label: "Actuator", spec_b_label: "Ingress Rating", size_label: "Mount Hole", length_label: "Rating", drawing_kind: "electrical", part_prefix: "7343K" },
+
+        // 6: Sealing & O-Rings (4)
+        Subcategory { idx: 24u16, cat_idx: 6u16, cat_slug: "sealing", slug: "o-rings", name: "Viton & Buna-N O-Rings", tagline: "Oil-resistant Buna-N, high-temp Viton, EPDM, and silicone O-rings", spec_a_label: "Durometer", spec_b_label: "Temp Range", size_label: "Inner Dia.", length_label: "Cross Sec.", drawing_kind: "oring", part_prefix: "9464K" },
+        Subcategory { idx: 25u16, cat_idx: 6u16, cat_slug: "sealing", slug: "shaft-oil-seals", name: "Rotary Shaft Oil Seals", tagline: "Double-lip garter-spring rotary seals for motors and gearboxes", spec_a_label: "Lip Profile", spec_b_label: "Max Speed", size_label: "Shaft Dia.", length_label: "Bore Dia.", drawing_kind: "bearing", part_prefix: "5154T" },
+        Subcategory { idx: 26u16, cat_idx: 6u16, cat_slug: "sealing", slug: "flange-gaskets", name: "Flange Gaskets", tagline: "ANSI Class 150/300 ring and full-face PTFE and graphite gaskets", spec_a_label: "Flange Class", spec_b_label: "Style", size_label: "Pipe Size", length_label: "Thickness", drawing_kind: "washer", part_prefix: "9492K" },
+        Subcategory { idx: 27u16, cat_idx: 6u16, cat_slug: "sealing", slug: "compression-packing", name: "Cord & Sheet Gasketing", tagline: "Cut-to-fit silicone, neoprene, and Viton sponge and solid sheet", spec_a_label: "Durometer", spec_b_label: "Backing", size_label: "Thickness", length_label: "Width", drawing_kind: "sheet", part_prefix: "8635K" },
+
+        // 7: Cutting Tools (4)
+        Subcategory { idx: 28u16, cat_idx: 7u16, cat_slug: "cutting-tools", slug: "carbide-end-mills", name: "Carbide End Mills", tagline: "Square, ball-nose, and corner-radius solid carbide CNC end mills", spec_a_label: "Flutes", spec_b_label: "Cut Geometry", size_label: "Mill Dia.", length_label: "Cut Length", drawing_kind: "endmill", part_prefix: "8878A" },
+        Subcategory { idx: 29u16, cat_idx: 7u16, cat_slug: "cutting-tools", slug: "drill-bits", name: "Jobber & Stub Drill Bits", tagline: "135-degree split-point M42 cobalt, carbide, and parabolic drills", spec_a_label: "Point Angle", spec_b_label: "Shank Type", size_label: "Drill Size", length_label: "Overall Len.", drawing_kind: "endmill", part_prefix: "2902A" },
+        Subcategory { idx: 30u16, cat_idx: 7u16, cat_slug: "cutting-tools", slug: "threading-taps", name: "Threading Taps & Dies", tagline: "Spiral-point, spiral-flute, and thread-forming precision taps", spec_a_label: "Tap Style", spec_b_label: "Pitch Limit", size_label: "Thread Size", length_label: "Overall Len.", drawing_kind: "screw", part_prefix: "2521A" },
+        Subcategory { idx: 31u16, cat_idx: 7u16, cat_slug: "cutting-tools", slug: "deburring-abrasives", name: "Deburring & Abrasives", tagline: "Swivel deburring blades, ceramic grinding wheels, and abrasive discs", spec_a_label: "Grit / Cut", spec_b_label: "Max RPM", size_label: "Diameter", length_label: "Arbor / Shank", drawing_kind: "washer", part_prefix: "4289A" },
+
+        // 8: Structural Framing (4)
+        Subcategory { idx: 32u16, cat_idx: 8u16, cat_slug: "framing", slug: "t-slot-extrusions", name: "T-Slotted Aluminum Framing", tagline: "10-series, 15-series, and 40mm modular structural extrusions", spec_a_label: "Profile Series", spec_b_label: "Slot Count", size_label: "Profile Size", length_label: "Length", drawing_kind: "extrusion", part_prefix: "47065T" },
+        Subcategory { idx: 33u16, cat_idx: 8u16, cat_slug: "framing", slug: "joining-brackets", name: "T-Slot Brackets & T-Nuts", tagline: "Corner gussets, roll-in T-nuts, end fasteners, and hinge plates", spec_a_label: "Bracket Type", spec_b_label: "Series Fit", size_label: "Thread / Slot", length_label: "Width", drawing_kind: "clamp", part_prefix: "47065M" },
+        Subcategory { idx: 34u16, cat_idx: 8u16, cat_slug: "framing", slug: "linear-rails", name: "Linear Motion Rails", tagline: "Profile guide rails, recirculating ball carriages, and hardened shafts", spec_a_label: "Preload", spec_b_label: "Load Rating", size_label: "Rail Width", length_label: "Rail Length", drawing_kind: "bar", part_prefix: "6725K" },
+        Subcategory { idx: 35u16, cat_idx: 8u16, cat_slug: "framing", slug: "leveling-mounts", name: "Leveling & Vibration Mounts", tagline: "Swivel-base machine mounts, elastomer bumpers, and isolation pads", spec_a_label: "Mount Type", spec_b_label: "Load Cap.", size_label: "Thread Size", length_label: "Base Dia.", drawing_kind: "bolt", part_prefix: "6111K" },
+
+        // 9: Adhesives & Tapes (4)
+        Subcategory { idx: 36u16, cat_idx: 9u16, cat_slug: "adhesives", slug: "threadlockers-epoxies", name: "Threadlockers & Epoxies", tagline: "Removable blue, high-strength red threadlockers, and metal epoxies", spec_a_label: "Strength", spec_b_label: "Cure Time", size_label: "Container", length_label: "Max Temp", drawing_kind: "bottle", part_prefix: "91458A" },
+        Subcategory { idx: 37u16, cat_idx: 9u16, cat_slug: "adhesives", slug: "high-temp-tapes", name: "Kapton & PTFE Tapes", tagline: "Silicone-adhesive polyimide, UHMW slick tape, and VHB bonding tape", spec_a_label: "Adhesive", spec_b_label: "Max Temp", size_label: "Tape Width", length_label: "Roll Length", drawing_kind: "oring", part_prefix: "7648A" },
+        Subcategory { idx: 38u16, cat_idx: 9u16, cat_slug: "adhesives", slug: "machine-oils", name: "Synthetic Oils & Greases", tagline: "ISO VG spindle oils, food-grade PTFE grease, and cutting fluids", spec_a_label: "Viscosity", spec_b_label: "Grade", size_label: "Container", length_label: "Temp Range", drawing_kind: "bottle", part_prefix: "1287K" },
+        Subcategory { idx: 39u16, cat_idx: 9u16, cat_slug: "adhesives", slug: "anti-seize", name: "Anti-Seize & Sealants", tagline: "Nickel, copper, and PTFE thread sealants for high-temp assemblies", spec_a_label: "Base Compound", spec_b_label: "Max Temp", size_label: "Container", length_label: "Rating", drawing_kind: "bottle", part_prefix: "1029K" },
+
+        // 10: Springs & Motion (4)
+        Subcategory { idx: 40u16, cat_idx: 10u16, cat_slug: "springs-motion", slug: "compression-springs", name: "Compression Springs", tagline: "Closed-and-ground music wire and 302 stainless compression springs", spec_a_label: "Spring Rate", spec_b_label: "End Type", size_label: "Outer Dia.", length_label: "Free Length", drawing_kind: "spring", part_prefix: "9657K" },
+        Subcategory { idx: 41u16, cat_idx: 10u16, cat_slug: "springs-motion", slug: "extension-springs", name: "Extension Springs", tagline: "Machine-loop and crossover-hook stainless and alloy tension springs", spec_a_label: "Spring Rate", spec_b_label: "Hook Style", size_label: "Outer Dia.", length_label: "Free Length", drawing_kind: "spring", part_prefix: "9654K" },
+        Subcategory { idx: 42u16, cat_idx: 10u16, cat_slug: "springs-motion", slug: "torsion-springs", name: "Torsion Springs", tagline: "90, 180, and 270-degree deflection left- and right-hand wound springs", spec_a_label: "Deflection", spec_b_label: "Wind Dir.", size_label: "Outer Dia.", length_label: "Leg Length", drawing_kind: "spring", part_prefix: "9271K" },
+        Subcategory { idx: 43u16, cat_idx: 10u16, cat_slug: "springs-motion", slug: "gas-struts", name: "Gas Springs & Struts", tagline: "Nitrogen-charged lift supports with ball-joint and clevis end fittings", spec_a_label: "Force Rating", spec_b_label: "End Fitting", size_label: "Tube Dia.", length_label: "Extended Len.", drawing_kind: "cylinder", part_prefix: "4138T" },
+
+        // 11: Workholding & Safety (4)
+        Subcategory { idx: 44u16, cat_idx: 11u16, cat_slug: "safety-shop", slug: "toggle-clamps", name: "Hold-Down Toggle Clamps", tagline: "Horizontal, vertical, push-pull, and latch-action workholding clamps", spec_a_label: "Clamp Action", spec_b_label: "Holding Cap.", size_label: "Arm Reach", length_label: "Base Size", drawing_kind: "clamp", part_prefix: "5128A" },
+        Subcategory { idx: 45u16, cat_idx: 11u16, cat_slug: "safety-shop", slug: "machinist-vises", name: "Precision Machinist Vises", tagline: "Hardened tool-steel CNC milling vises, drill vises, and soft jaws", spec_a_label: "Vise Style", spec_b_label: "Clamping Force", size_label: "Jaw Width", length_label: "Jaw Opening", drawing_kind: "clamp", part_prefix: "5370A" },
+        Subcategory { idx: 46u16, cat_idx: 11u16, cat_slug: "safety-shop", slug: "safety-eyewear", name: "Safety Eyewear & Shields", tagline: "ANSI Z87.1+ anti-fog spectacles, chemical goggles, and face shields", spec_a_label: "Lens Tint", spec_b_label: "Coating", size_label: "Standard", length_label: "Frame Fit", drawing_kind: "clamp", part_prefix: "5484T" },
+        Subcategory { idx: 47u16, cat_idx: 11u16, cat_slug: "safety-shop", slug: "shop-gloves", name: "Cut & Chemical Gloves", tagline: "ANSI A4–A7 cut-resistant knit gloves and heavy nitrile gauntlets", spec_a_label: "Cut Level", spec_b_label: "Grip Coating", size_label: "Glove Size", length_label: "Cuff Length", drawing_kind: "clamp", part_prefix: "5177T" },
+    ]
+}
+
+// Helper structs for parametric dimension tables
+priv struct SizeEntry {
+    label: str
+    mm_x100: u32
+    is_metric: bool
+    alias_tokens: str
+}
+
+priv struct LenEntry {
+    label: str
+    mm_x100: u32
+    alias_tokens: str
+}
+
+priv fn fastener_sizes() -> Vec<SizeEntry> {
+    [
+        SizeEntry { label: "#4-40", mm_x100: 284u32, is_metric: false, alias_tokens: "4-40 #4 0.112" },
+        SizeEntry { label: "#6-32", mm_x100: 351u32, is_metric: false, alias_tokens: "6-32 #6 0.138" },
+        SizeEntry { label: "#8-32", mm_x100: 417u32, is_metric: false, alias_tokens: "8-32 #8 0.164" },
+        SizeEntry { label: "#10-24", mm_x100: 483u32, is_metric: false, alias_tokens: "10-24 #10 0.190" },
+        SizeEntry { label: "#10-32", mm_x100: 483u32, is_metric: false, alias_tokens: "10-32 #10 0.190 unf" },
+        SizeEntry { label: "1/4\"-20", mm_x100: 635u32, is_metric: false, alias_tokens: "1/4-20 1/4 0.25 0.250 quarter" },
+        SizeEntry { label: "5/16\"-18", mm_x100: 794u32, is_metric: false, alias_tokens: "5/16-18 5/16 0.3125" },
+        SizeEntry { label: "3/8\"-16", mm_x100: 953u32, is_metric: false, alias_tokens: "3/8-16 3/8 0.375" },
+        SizeEntry { label: "1/2\"-13", mm_x100: 1270u32, is_metric: false, alias_tokens: "1/2-13 1/2 0.5 0.500 half" },
+        SizeEntry { label: "5/8\"-11", mm_x100: 1588u32, is_metric: false, alias_tokens: "5/8-11 5/8 0.625" },
+        SizeEntry { label: "M2 x 0.4", mm_x100: 200u32, is_metric: true, alias_tokens: "m2 2mm" },
+        SizeEntry { label: "M3 x 0.5", mm_x100: 300u32, is_metric: true, alias_tokens: "m3 3mm" },
+        SizeEntry { label: "M4 x 0.7", mm_x100: 400u32, is_metric: true, alias_tokens: "m4 4mm" },
+        SizeEntry { label: "M5 x 0.8", mm_x100: 500u32, is_metric: true, alias_tokens: "m5 5mm" },
+        SizeEntry { label: "M6 x 1.0", mm_x100: 600u32, is_metric: true, alias_tokens: "m6 6mm" },
+        SizeEntry { label: "M8 x 1.25", mm_x100: 800u32, is_metric: true, alias_tokens: "m8 8mm" },
+        SizeEntry { label: "M10 x 1.5", mm_x100: 1000u32, is_metric: true, alias_tokens: "m10 10mm" },
+        SizeEntry { label: "M12 x 1.75", mm_x100: 1200u32, is_metric: true, alias_tokens: "m12 12mm" },
+        SizeEntry { label: "M16 x 2.0", mm_x100: 1600u32, is_metric: true, alias_tokens: "m16 16mm" },
+        SizeEntry { label: "M20 x 2.5", mm_x100: 2000u32, is_metric: true, alias_tokens: "m20 20mm" },
+    ]
+}
+
+priv fn inch_lengths() -> Vec<LenEntry> {
+    [
+        LenEntry { label: "1/4\"", mm_x100: 635u32, alias_tokens: "0.25 1/4" },
+        LenEntry { label: "3/8\"", mm_x100: 953u32, alias_tokens: "0.375 3/8" },
+        LenEntry { label: "1/2\"", mm_x100: 1270u32, alias_tokens: "0.5 0.50 1/2" },
+        LenEntry { label: "5/8\"", mm_x100: 1588u32, alias_tokens: "0.625 5/8" },
+        LenEntry { label: "3/4\"", mm_x100: 1905u32, alias_tokens: "0.75 3/4" },
+        LenEntry { label: "1\"", mm_x100: 2540u32, alias_tokens: "1.0 1in 25.4mm" },
+        LenEntry { label: "1-1/4\"", mm_x100: 3175u32, alias_tokens: "1.25 1-1/4" },
+        LenEntry { label: "1-1/2\"", mm_x100: 3810u32, alias_tokens: "1.5 1-1/2" },
+        LenEntry { label: "2\"", mm_x100: 5080u32, alias_tokens: "2.0 2in 50.8mm" },
+        LenEntry { label: "3\"", mm_x100: 7620u32, alias_tokens: "3.0 3in 76.2mm" },
+    ]
+}
+
+priv fn metric_lengths() -> Vec<LenEntry> {
+    [
+        LenEntry { label: "6 mm", mm_x100: 600u32, alias_tokens: "6mm" },
+        LenEntry { label: "8 mm", mm_x100: 800u32, alias_tokens: "8mm" },
+        LenEntry { label: "10 mm", mm_x100: 1000u32, alias_tokens: "10mm" },
+        LenEntry { label: "12 mm", mm_x100: 1200u32, alias_tokens: "12mm" },
+        LenEntry { label: "16 mm", mm_x100: 1600u32, alias_tokens: "16mm" },
+        LenEntry { label: "20 mm", mm_x100: 2000u32, alias_tokens: "20mm" },
+        LenEntry { label: "25 mm", mm_x100: 2500u32, alias_tokens: "25mm" },
+        LenEntry { label: "30 mm", mm_x100: 3000u32, alias_tokens: "30mm" },
+        LenEntry { label: "40 mm", mm_x100: 4000u32, alias_tokens: "40mm" },
+        LenEntry { label: "50 mm", mm_x100: 5000u32, alias_tokens: "50mm" },
+    ]
+}
+
+priv fn raw_sizes() -> Vec<SizeEntry> {
+    [
+        SizeEntry { label: "1/8\" Dia.", mm_x100: 318u32, is_metric: false, alias_tokens: "1/8 0.125" },
+        SizeEntry { label: "3/16\" Dia.", mm_x100: 476u32, is_metric: false, alias_tokens: "3/16 0.1875" },
+        SizeEntry { label: "1/4\" x 1\"", mm_x100: 635u32, is_metric: false, alias_tokens: "1/4 0.25" },
+        SizeEntry { label: "3/8\" x 1-1/2\"", mm_x100: 953u32, is_metric: false, alias_tokens: "3/8 0.375" },
+        SizeEntry { label: "1/2\" x 2\"", mm_x100: 1270u32, is_metric: false, alias_tokens: "1/2 0.50" },
+        SizeEntry { label: "3/4\" Dia.", mm_x100: 1905u32, is_metric: false, alias_tokens: "3/4 0.75" },
+        SizeEntry { label: "1\" x 2\"", mm_x100: 2540u32, is_metric: false, alias_tokens: "1in 1.0" },
+        SizeEntry { label: "1-1/2\" Dia.", mm_x100: 3810u32, is_metric: false, alias_tokens: "1-1/2 1.5" },
+        SizeEntry { label: "2\" x 4\"", mm_x100: 5080u32, is_metric: false, alias_tokens: "2in 2.0" },
+        SizeEntry { label: "6 mm Dia.", mm_x100: 600u32, is_metric: true, alias_tokens: "6mm" },
+        SizeEntry { label: "10 mm x 25 mm", mm_x100: 1000u32, is_metric: true, alias_tokens: "10mm 25mm" },
+        SizeEntry { label: "12 mm Dia.", mm_x100: 1200u32, is_metric: true, alias_tokens: "12mm" },
+        SizeEntry { label: "20 mm x 40 mm", mm_x100: 2000u32, is_metric: true, alias_tokens: "20mm 40mm" },
+        SizeEntry { label: "25 mm Dia.", mm_x100: 2500u32, is_metric: true, alias_tokens: "25mm" },
+    ]
+}
+
+priv fn pipe_sizes() -> Vec<SizeEntry> {
+    [
+        SizeEntry { label: "1/8\" NPT", mm_x100: 318u32, is_metric: false, alias_tokens: "1/8 npt 0.125" },
+        SizeEntry { label: "1/4\" NPT", mm_x100: 635u32, is_metric: false, alias_tokens: "1/4 npt 0.25" },
+        SizeEntry { label: "3/8\" NPT", mm_x100: 953u32, is_metric: false, alias_tokens: "3/8 npt 0.375" },
+        SizeEntry { label: "1/2\" NPT", mm_x100: 1270u32, is_metric: false, alias_tokens: "1/2 npt 0.50" },
+        SizeEntry { label: "3/4\" NPT", mm_x100: 1905u32, is_metric: false, alias_tokens: "3/4 npt 0.75" },
+        SizeEntry { label: "1\" NPT", mm_x100: 2540u32, is_metric: false, alias_tokens: "1in npt" },
+        SizeEntry { label: "1-1/2\" NPT", mm_x100: 3810u32, is_metric: false, alias_tokens: "1-1/2 npt 1.5" },
+        SizeEntry { label: "2\" NPT", mm_x100: 5080u32, is_metric: false, alias_tokens: "2in npt" },
+        SizeEntry { label: "6 mm Tube", mm_x100: 600u32, is_metric: true, alias_tokens: "6mm" },
+        SizeEntry { label: "8 mm Tube", mm_x100: 800u32, is_metric: true, alias_tokens: "8mm" },
+        SizeEntry { label: "10 mm Tube", mm_x100: 1000u32, is_metric: true, alias_tokens: "10mm" },
+        SizeEntry { label: "12 mm Tube", mm_x100: 1200u32, is_metric: true, alias_tokens: "12mm" },
+    ]
+}
+
+priv fn bearing_sizes() -> Vec<SizeEntry> {
+    [
+        SizeEntry { label: "1/4\" Bore", mm_x100: 635u32, is_metric: false, alias_tokens: "1/4 0.25 r4" },
+        SizeEntry { label: "3/8\" Bore", mm_x100: 953u32, is_metric: false, alias_tokens: "3/8 0.375 r6" },
+        SizeEntry { label: "1/2\" Bore", mm_x100: 1270u32, is_metric: false, alias_tokens: "1/2 0.50 r8" },
+        SizeEntry { label: "5/8\" Bore", mm_x100: 1588u32, is_metric: false, alias_tokens: "5/8 0.625 r10" },
+        SizeEntry { label: "3/4\" Bore", mm_x100: 1905u32, is_metric: false, alias_tokens: "3/4 0.75 r12" },
+        SizeEntry { label: "1\" Bore", mm_x100: 2540u32, is_metric: false, alias_tokens: "1in r16" },
+        SizeEntry { label: "8 mm (608)", mm_x100: 800u32, is_metric: true, alias_tokens: "8mm 608 skate" },
+        SizeEntry { label: "10 mm (6000)", mm_x100: 1000u32, is_metric: true, alias_tokens: "10mm 6000" },
+        SizeEntry { label: "12 mm (6001)", mm_x100: 1200u32, is_metric: true, alias_tokens: "12mm 6001" },
+        SizeEntry { label: "15 mm (6202)", mm_x100: 1500u32, is_metric: true, alias_tokens: "15mm 6202" },
+        SizeEntry { label: "20 mm (6204)", mm_x100: 2000u32, is_metric: true, alias_tokens: "20mm 6204" },
+        SizeEntry { label: "25 mm (6205)", mm_x100: 2500u32, is_metric: true, alias_tokens: "25mm 6205" },
+    ]
+}
+
+priv fn category_materials(cat_idx: u16) -> Vec<str> {
+    match cat_idx {
+        0u16 => ["18-8 Stainless Steel", "316 Stainless Steel", "Black-Oxide Alloy Steel", "Zinc-Plated Steel", "Brass", "Titanium Grade 5"]
+        1u16 => ["6061 Aluminum", "7075 Aluminum", "304 Stainless Steel", "316 Stainless Steel", "C360 Brass", "Delrin Acetal"]
+        2u16 => ["Brass", "316 Stainless Steel", "304 Stainless Steel", "PTFE", "Silicone", "Schedule 80 PVC"]
+        3u16 => ["52100 Chrome Steel", "440C Stainless Steel", "SAE 841 Bronze", "1045 Carbon Steel", "Delrin Acetal", "6061 Aluminum"]
+        4u16 => ["Brass", "316 Stainless Steel", "Anodized Aluminum", "Nickel-Plated Brass", "Zinc-Plated Steel", "Polycarbonate"]
+        5u16 => ["Polyamide 6.6", "Tinned Copper", "PTFE-Insulated Copper", "316 Stainless Steel", "Polycarbonate", "PVC Jacketed"]
+        6u16 => ["Viton Fluoroelastomer", "Buna-N Nitrile", "EPDM Rubber", "Silicone Rubber", "Virgin PTFE", "Flexible Graphite"]
+        7u16 => ["Solid Carbide", "M42 Cobalt Steel", "High-Speed Steel", "HSS-E Powder Metal", "Ceramic Alumina", "Diamond Coated"]
+        8u16 => ["6105-T5 Aluminum", "6061 Aluminum", "Zinc-Plated Steel", "304 Stainless Steel", "Hardened 52100 Steel", "Neoprene / Steel"]
+        9u16 => ["Anaerobic Methacrylate", "Two-Part Epoxy", "Polyimide Film", "Virgin PTFE", "PAO Synthetic Oil", "Nickel-Graphite"]
+        10u16 => ["302 Stainless Steel", "Music Wire Steel", "316 Stainless Steel", "17-7 PH Stainless", "Chrome-Silicon Steel", "Nitrided Steel"]
+        _ => ["Zinc-Plated Steel", "304 Stainless Steel", "Hardened Tool Steel", "Ductile Iron", "Polycarbonate", "Nitrile / HPPE Knit"]
+    }
+}
+
+priv fn category_finishes(cat_idx: u16) -> Vec<str> {
+    match cat_idx {
+        0u16 => ["Plain", "Black Oxide", "Zinc Plated", "Passivated", "Yellow Chromate"]
+        1u16 => ["Mill Finish", "Precision Ground", "Brushed #4", "Clear Anodized", "Extruded"]
+        2u16 => ["Unplated", "Passivated", "Nickel Plated", "Electropolished", "Chrome Plated"]
+        3u16 => ["Ground Precision", "Black Oxide", "Oil-Impregnated", "Passivated", "Clear Anodized"]
+        4u16 => ["Clear Anodized", "Nickel Plated", "Passivated", "Hard Coat Anodized", "Plain"]
+        5u16 => ["Tin Plated", "Silver Plated", "Matte Gray", "UV-Resistant Black", "Passivated"]
+        6u16 => ["Smooth Molded", "PTFE Coated", "Ground Lip", "FDA Compliant", "Plain"]
+        7u16 => ["TiAlN Coated", "Uncoated Bright", "TiN Coated", "Black Oxide", "AlTiN Coated"]
+        8u16 => ["Clear Anodized", "Black Anodized", "Zinc Plated", "Passivated", "Ground"]
+        9u16 => ["Blue Removable", "Red High-Strength", "Amber Film", "White Paste", "NSF H1 Clear"]
+        10u16 => ["Passivated", "Zinc Plated", "Oil-Tempered", "Black Oxide", "Plain"]
+        _ => ["Zinc Plated", "Black Oxide", "Precision Ground", "Anti-Fog Clear", "Micro-Foam Nitrile"]
+    }
+}
+
+priv fn category_spec_a(cat_idx: u16) -> Vec<str> {
+    match cat_idx {
+        0u16 => ["Socket Head", "Button Head", "Flat Countersunk", "Low-Profile Head", "Flanged Hex"]
+        1u16 => ["Rectangular Bar", "Round Rod", "Hex Bar", "Precision Plate", "Square Tube"]
+        2u16 => ["90° Elbow", "Straight Union", "Tee Branch", "Reducing Bushing", "Full-Port Valve"]
+        3u16 => ["Double-Sealed (2RS)", "Double-Shielded (ZZ)", "Open Precision", "Flanged", "Two-Piece Clamp"]
+        4u16 => ["Industrial Interchange", "High-Flow V-Style", "Double-Acting", "Liquid-Filled", "5-Micron Coalescing"]
+        5u16 => ["Screw Clamp", "Push-In Spring", "Time-Delay", "Momentary Push", "Shielded Twisted"]
+        6u16 => ["70A Durometer", "75A Durometer", "90A High-Pressure", "Double-Lip Spring", "Class 150 Ring"]
+        7u16 => ["4-Flute Square", "2-Flute Aluminum", "3-Flute Variable", "135° Split Point", "Spiral-Point"]
+        8u16 => ["10-Series (1\")", "15-Series (1.5\")", "40mm Metric", "4-Slot Smooth", "Heavy Preload"]
+        9u16 => ["Medium Strength", "High Strength", "Fast-Cure 5 Min", "1-Mil Silicone", "ISO VG 68"]
+        10u16 => ["Closed & Ground", "Machine Loop", "90° Deflection", "180° Deflection", "50 lb Force"]
+        _ => ["Horizontal Hold-Down", "Vertical Handle", "6\" CNC Jaw", "ANSI Z87.1+", "ANSI Cut A5"]
+    }
+}
+
+priv fn category_spec_b(cat_idx: u16) -> Vec<str> {
+    match cat_idx {
+        0u16 => ["170,000 psi", "Grade 8 / Class 10.9", "Class 12.9 Alloy", "70,000 psi", "DIN 912 / ASME"]
+        1u16 => ["+/-0.002\"", "+/-0.005\"", "ASTM B221", "ASTM A276", "UL 94 V-0"]
+        2u16 => ["1,000 psi", "3,000 psi", "250 psi", "600 psi WOG", "Vacuum to 150 psi"]
+        3u16 => ["ABEC-3", "ABEC-5", "ABEC-7", "50,000 PV", "20° Pressure Angle"]
+        4u16 => ["150 psi Max", "250 psi Max", "300 psi Max", "+/-1.5% Full Scale", "65 CFM @ 90 psi"]
+        5u16 => ["30A / 600V", "20A / 300V", "600V UL Listed", "IP67 Sealed", "10 kA Interrupt"]
+        6u16 => ["-20° to 400°F", "-30° to 250°F", "-60° to 450°F", "AS568 Standard", "FDA 21 CFR"]
+        7u16 => ["Center Cutting", "Up to 55 HRC", "3xD Reach", "H3 Pitch Limit", "30,000 Max RPM"]
+        8u16 => ["T-Slot Compatible", "2,400 lb Load", "850 lb Dynamic", "+/-0.004\" Flat", "Self-Aligning"]
+        9u16 => ["24 Hr Full Cure", "500°F Max", "1,800°F Rated", "NSF H1 Food Safe", "UL 94 V-0"]
+        10u16 => ["18.5 lbs/in", "42.0 lbs/in", "7.4 lbs/in", "Right-Hand Wind", "50,000 Cycles"]
+        _ => ["500 lb Holding", "1,200 lb Holding", "8,000 lb Clamp", "Anti-Scratch UV", "EN388 4543D"]
+    }
+}
+
+priv fn sizes_for_cat(cat_idx: u16) -> Vec<SizeEntry> {
+    match cat_idx {
+        0u16 => fastener_sizes()
+        1u16 => raw_sizes()
+        2u16 => pipe_sizes()
+        3u16 => bearing_sizes()
+        4u16 => pipe_sizes()
+        7u16 => raw_sizes()
+        8u16 => raw_sizes()
+        _ => fastener_sizes()
+    }
+}
+
+priv fn intern_dict(mut names: Vec<str>, mut by_name: std.Map<str, u16>, val: str) -> u16 {
+    if by_name.lookup_str(val) is .Some(id) {
+        return id
+    }
+    let id = names.len().to_u16()
+    names.push(val.clone())
+    by_name.insert(val.clone(), id)
+    id
+}
+
+/// Builds deterministic shared interned dictionaries for all 1,000,000 SKUs (shared between RAM SoA & bsqlite).
+pub fn build_catalog_dicts() -> CatalogDicts {
+    let mat_names: Vec<str> = []
+    let mat_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(128u64)
+    let fin_names: Vec<str> = []
+    let fin_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(128u64)
+    let size_names: Vec<str> = []
+    let size_mm: Vec<u32> = []
+    let size_aliases: Vec<str> = []
+    let size_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(128u64)
+    let len_names: Vec<str> = []
+    let len_mm: Vec<u32> = []
+    let len_aliases: Vec<str> = []
+    let spec_a_names: Vec<str> = []
+    let spec_a_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(128u64)
+    let spec_b_names: Vec<str> = []
+    let spec_b_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(128u64)
+
+    for ci in 0u16..12u16 {
+        let mats = category_materials(ci)
+        for i in 0u64..mats.len() { let _ = intern_dict(mut mat_names, mut mat_by_name, mats[i]) }
+        let fins = category_finishes(ci)
+        for i in 0u64..fins.len() { let _ = intern_dict(mut fin_names, mut fin_by_name, fins[i]) }
+        let spas = category_spec_a(ci)
+        for i in 0u64..spas.len() { let _ = intern_dict(mut spec_a_names, mut spec_a_by_name, spas[i]) }
+        let spbs = category_spec_b(ci)
+        for i in 0u64..spbs.len() { let _ = intern_dict(mut spec_b_names, mut spec_b_by_name, spbs[i]) }
+        let szs = sizes_for_cat(ci)
+        for i in 0u64..szs.len() {
+            let sz = szs[i]
+            if size_by_name.lookup_str(sz.label) is .None {
+                let id = size_names.len().to_u16()
+                size_names.push(sz.label.clone())
+                size_mm.push(sz.mm_x100)
+                size_aliases.push(sz.alias_tokens.clone())
+                size_by_name.insert(sz.label.clone(), id)
+            }
+        }
+    }
+
+    // Lengths: 0..9 = inch_lengths, 10..19 = metric_lengths
+    let in_lens = inch_lengths()
+    for i in 0u64..in_lens.len() {
+        len_names.push(in_lens[i].label.clone())
+        len_mm.push(in_lens[i].mm_x100)
+        len_aliases.push(in_lens[i].alias_tokens.clone())
+    }
+    let met_lens = metric_lengths()
+    for i in 0u64..met_lens.len() {
+        len_names.push(met_lens[i].label.clone())
+        len_mm.push(met_lens[i].mm_x100)
+        len_aliases.push(met_lens[i].alias_tokens.clone())
+    }
+
+    CatalogDicts {
+        mat_names: mat_names,
+        mat_by_name: mat_by_name,
+        fin_names: fin_names,
+        fin_by_name: fin_by_name,
+        size_names: size_names,
+        size_mm: size_mm,
+        size_aliases: size_aliases,
+        size_by_name: size_by_name,
+        len_names: len_names,
+        len_mm: len_mm,
+        len_aliases: len_aliases,
+        spec_a_names: spec_a_names,
+        spec_a_by_name: spec_a_by_name,
+        spec_b_names: spec_b_names,
+    }
+}
+
+/// Deterministically generates 1,000,000 authentic parametric SKUs directly into compact integer SoA columns
+/// (~33 MB total, zero per-SKU string allocations!).
+pub fn generate_compact_catalog(subs: [Subcategory], dicts: CatalogDicts) -> CompactCatalogCols {
+    let cap = TOTAL_SKUS.to_u64()
+    let sku_sub: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_sys: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_mat: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_fin: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_size: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_len: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_spec_a: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_spec_b: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_pack: Vec<u16> = Vec.with_capacity<u16>(cap)
+    let sku_price: Vec<u32> = Vec.with_capacity<u32>(cap)
+    let sku_flags: Vec<u8> = Vec.with_capacity<u8>(cap)
+    let sku_part_num: Vec<u32> = Vec.with_capacity<u32>(cap)
+
+    let pack_choices: Vec<u16> = [1u16, 5u16, 10u16, 25u16, 50u16, 100u16]
+
+    // Pre-build a spec_b lookup map once for fast ID mapping
+    let spb_by_name: std.Map<str, u16> = std.Map.with_capacity<str, u16>(dicts.spec_b_names.len())
+    for i in 0u64..dicts.spec_b_names.len() {
+        spb_by_name.insert(dicts.spec_b_names[i].clone(), i.to_u16())
+    }
+
+    for s_idx in 0u64..subs.len() {
+        let sub = subs[s_idx]
+        let sizes = sizes_for_cat(sub.cat_idx)
+        let mats = category_materials(sub.cat_idx)
+        let fins = category_finishes(sub.cat_idx)
+        let sp_as = category_spec_a(sub.cat_idx)
+        let sp_bs = category_spec_b(sub.cat_idx)
+
+        // Pre-resolve integer IDs for this subcategory's attribute arrays
+        let sz_ids: Vec<u16> = []
+        let sz_is_met: Vec<u8> = []
+        let sz_mm: Vec<u32> = []
+        for i in 0u64..sizes.len() {
+            sz_ids.push(dicts.size_by_name.lookup_str(sizes[i].label) ?? 0u16)
+            sz_is_met.push(if sizes[i].is_metric { 1u8 } else { 0u8 })
+            sz_mm.push(sizes[i].mm_x100)
+        }
+        let mat_ids: Vec<u16> = []
+        for i in 0u64..mats.len() { mat_ids.push(dicts.mat_by_name.lookup_str(mats[i]) ?? 0u16) }
+        let fin_ids: Vec<u16> = []
+        for i in 0u64..fins.len() { fin_ids.push(dicts.fin_by_name.lookup_str(fins[i]) ?? 0u16) }
+        let spa_ids: Vec<u16> = []
+        for i in 0u64..sp_as.len() { spa_ids.push(dicts.spec_a_by_name.lookup_str(sp_as[i]) ?? 0u16) }
+        let spb_ids: Vec<u16> = []
+        for i in 0u64..sp_bs.len() { spb_ids.push(spb_by_name.lookup_str(sp_bs[i]) ?? 0u16) }
+
+        let sub_n = sub_sku_count(sub.idx)
+        let sz_len = sz_ids.len()
+        let mat_len = mat_ids.len()
+        let fin_len = fin_ids.len()
+        let spa_len = spa_ids.len()
+        let spb_len = spb_ids.len()
+        let sub_u8 = sub.idx.to_u8()
+        let cat_u32 = sub.cat_idx.to_u32()
+        let is_bulk_cat = sub.cat_idx == 0u16 || sub.cat_idx == 6u16
+        let is_unit_cat = sub.cat_idx == 1u16 || sub.cat_idx == 7u16 || sub.cat_idx == 8u16 || sub.cat_idx == 11u16
+
+        for k in 0u32..sub_n {
+            let sz_i = (k.to_u64()) % sz_len
+            let mat_i = ((k / 5u32) + (k % 3u32)).to_u64() % mat_len
+            let fin_i = ((k / 11u32) + (sz_i.to_u32())).to_u64() % fin_len
+            let spa_i = ((k / 7u32) + (s_idx.to_u32())).to_u64() % spa_len
+            let spb_i = ((k / 13u32) + (mat_i.to_u32())).to_u64() % spb_len
+            let len_i = ((k / 3u32) + (k / 19u32)).to_u64() % 10u64
+
+            let sys_u8 = sz_is_met[sz_i]
+            let len_id = if sys_u8 == 1u8 { (10u64 + len_i).to_u16() } else { len_i.to_u16() }
+            let len_mm_val = dicts.len_mm[len_id.to_u64()]
+
+            let pack_qty: u16 = if is_bulk_cat {
+                pack_choices[((k + 2u32).to_u64()) % pack_choices.len()]
+            } else if is_unit_cat {
+                1u16
+            } else {
+                pack_choices[(k.to_u64()) % 3u64]
+            }
+
+            let base_cents: u32 = 185u32 + cat_u32 * 145u32 + (sz_mm[sz_i] / 12u32) + (len_mm_val / 20u32) + ((mat_i.to_u32()) * 115u32) + ((k * 37u32) % 420u32)
+            let mult: u32 = if pack_qty >= 100u16 {
+                18u32
+            } else if pack_qty >= 50u16 {
+                11u32
+            } else if pack_qty >= 25u16 {
+                7u32
+            } else if pack_qty >= 10u16 {
+                4u32
+            } else if pack_qty >= 5u16 {
+                2u32
+            } else {
+                1u32
+            }
+            let price_cents = base_cents * mult + ((k * 19u32) % 95u32)
+            let flags: u8 = (if (k % 23u32) != 0u32 { 1u8 } else { 0u8 }) | (if (k % 9u32) != 0u32 { 2u8 } else { 0u8 })
+
+            sku_sub.push(sub_u8)
+            sku_sys.push(sys_u8)
+            sku_mat.push(mat_ids[mat_i])
+            sku_fin.push(fin_ids[fin_i])
+            sku_size.push(sz_ids[sz_i])
+            sku_len.push(len_id)
+            sku_spec_a.push(spa_ids[spa_i])
+            sku_spec_b.push(spb_ids[spb_i])
+            sku_pack.push(pack_qty)
+            sku_price.push(price_cents)
+            sku_flags.push(flags)
+            sku_part_num.push(101u32 + k)
+        }
+    }
+
+    CompactCatalogCols {
+        sku_sub: sku_sub,
+        sku_sys: sku_sys,
+        sku_mat: sku_mat,
+        sku_fin: sku_fin,
+        sku_size: sku_size,
+        sku_len: sku_len,
+        sku_spec_a: sku_spec_a,
+        sku_spec_b: sku_spec_b,
+        sku_pack: sku_pack,
+        sku_price: sku_price,
+        sku_flags: sku_flags,
+        sku_part_num: sku_part_num,
+    }
+}
+
+/// Computes the deterministic starting price of the first SKU (k = 0) of a subcategory for instant SSG hub cards.
+pub fn sub_first_price_cents(sub: Subcategory, dicts: CatalogDicts) -> u32 {
+    let sizes = sizes_for_cat(sub.cat_idx)
+    let sz_mm = sizes[0u64].mm_x100
+    let len_id = if sizes[0u64].is_metric { 10u64 } else { 0u64 }
+    let len_mm_val = dicts.len_mm[len_id]
+    let pack_qty: u16 = if sub.cat_idx == 0u16 || sub.cat_idx == 6u16 {
+        10u16
+    } else {
+        1u16
+    }
+    let base_cents: u32 = 185u32 + (sub.cat_idx.to_u32()) * 145u32 + (sz_mm / 12u32) + (len_mm_val / 20u32)
+    let mult: u32 = if pack_qty >= 10u16 { 4u32 } else { 1u32 }
+    base_cents * mult
+}

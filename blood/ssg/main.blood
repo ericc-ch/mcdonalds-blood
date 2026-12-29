@@ -1,0 +1,102 @@
+/// Static site generator using `blood-web` (`web_build.Site`) for the McMaster-Blood home page
+/// and all 12 static category hub pages at 1,000,000-SKU catalog scale (<20ms build via summary index).
+namespace ssg
+
+priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out_dir = if args.len() > 0u64 { args[0].clone() } else { "target/site" }
+
+    let cats = catalog.build_categories()
+    let subs = catalog.build_subcategories()
+    let dicts = catalog.build_catalog_dicts()
+    let idx = catalog.CatalogIndex.build_summary_only(move cats, move subs, move dicts)
+
+    let site = web_build.Site.new(out_dir)
+    site.origin = "http://localhost:3000"
+    site.public_dir = "public"
+    site.emit_sitemap = true
+    site.emit_robots = true
+    site.emit_cf_headers = false
+    site.emit_manifest = true
+
+    let css_url = "/catalog.css"
+    let js_url = "/nav.js"
+
+    // Static Home Page (/) — decoupled cached shell (cart/auth hydrated via /api/session)
+    let home_meta = catalog.PageMeta {
+        title: "McMaster-Blood Industrial Supply — 1,000,000 In-Stock Engineering Parts",
+        description: "Fast industrial hardware catalog built in Blood and blood-web with 1,000,000 parametric SKUs.",
+        canonical_path: site.canonical("/"),
+        css_url: css_url.clone(),
+        js_url: js_url.clone(),
+        search_q: "",
+        cart_count: 0u32,
+        active_nav: "catalog",
+        user_name: "",
+        shell_cached: true,
+    }
+    let home_doc = catalog.build_document(home_meta, { mut v => catalog.draw_home_main(idx, mut v) })
+    site.add_page("/", home_doc)
+
+    // Static Category Hub pages (/c/{cat}) for all 12 categories
+    for ci in 0u64..idx.cats.len() {
+        let c = idx.cats[ci]
+        let c_meta = catalog.PageMeta {
+            title: "${c.name} — McMaster-Blood Industrial Supply",
+            description: c.summary.clone(),
+            canonical_path: site.canonical("/c/${c.slug}"),
+            css_url: css_url.clone(),
+            js_url: js_url.clone(),
+            search_q: "",
+            cart_count: 0u32,
+            active_nav: "catalog",
+            user_name: "",
+            shell_cached: true,
+        }
+        let c_doc = catalog.build_document(c_meta, { mut v => catalog.draw_category_hub_main(idx, c, mut v) })
+        site.add_page("/c/${c.slug}", c_doc)
+    }
+
+    // Static 404 page
+    let nf_meta = catalog.PageMeta {
+        title: "Page Not Found — McMaster-Blood Industrial Supply",
+        description: "The requested catalog page or part number was not found.",
+        canonical_path: "",
+        css_url: css_url.clone(),
+        js_url: js_url.clone(),
+        search_q: "",
+        cart_count: 0u32,
+        active_nav: "catalog",
+        user_name: "",
+        shell_cached: true,
+    }
+    let nf_doc = catalog.build_document(nf_meta, { mut v =>
+        v.div { v =>
+            v.class("narrow-wrap")
+            v.div { v =>
+                v.class("empty-state")
+                v.h1 { v => v.class("page-title"); v.text("Part or Page Not Found") }
+                v.p { v => v.text("Check the part number or search across all 1,000,000 industrial SKUs.") }
+                v.a("/") { v => v.class("btn-primary"); v.text("Return to Catalog") }
+            }
+        }
+    })
+    nf_doc.in_sitemap = false
+    site.add_page("/404.html", nf_doc)
+
+    let rep = site.build()?
+    std.sys.Stdio.write_out(rep.format_table())?
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = try { run_ssg()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("ssg build failed: $e")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

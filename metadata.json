@@ -1,0 +1,6 @@
+{
+  "name": "McMaster-Blood Industrial Supply",
+  "description": "High-speed industrial hardware catalog built in Blood with blood-web static HTML, native Blood HTTP server, bsqlite, parametric filtering, and minimal JS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
