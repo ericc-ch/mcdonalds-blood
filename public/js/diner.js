@@ -73,6 +73,14 @@ const listen = (canvas, ctx, signal) => {
 
   if (matchMedia('(pointer: coarse)').matches) ctx.push('touch', '1');
 
+  // Walking away from the kiosk needs no button.
+  on(document, 'keydown', (e) => {
+    if (!/^Key[WASD]$/.test(e.code) || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!canvas.closest('.kiosk').hasAttribute('data-room') || away() || document.querySelector('dialog[open]')) return;
+    lock();
+    ctx.push('walk', e.code);
+  });
+
   // The kiosk's own buttons
   on(canvas.closest('.kiosk'), 'click', (e) => {
     const button = e.target.closest('[data-diner]');

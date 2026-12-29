@@ -306,8 +306,12 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
     if load_file_bytes("${site_dir}/img/hardware-sprite.webp") is .Some(bs) {
         assets.insert("/img/hardware-sprite.webp", make_static_asset("image/webp", IMMUTABLE_CACHE_CONTROL, move bs, false))
     }
-    if load_file_bytes("${site_dir}/fonts/jost-condensed.woff2") is .Some(bs) {
-        assets.insert("/fonts/jost-condensed.woff2", make_static_asset("font/woff2", IMMUTABLE_CACHE_CONTROL, move bs, false))
+    let fonts: Vec<str> = ["jost-condensed.woff2", "figtree.woff2"]
+    for i in 0u64..fonts.len() {
+        let name = fonts[i]
+        if load_file_bytes("${site_dir}/fonts/${name}") is .Some(bs) {
+            assets.insert("/fonts/${name}", make_static_asset("font/woff2", IMMUTABLE_CACHE_CONTROL, move bs, false))
+        }
     }
     let imgs: Vec<str> = ["fasteners.webp", "raw-metals.webp", "pipe-fittings.webp", "bearings-gears.webp"]
     for i in 0u64..imgs.len() {

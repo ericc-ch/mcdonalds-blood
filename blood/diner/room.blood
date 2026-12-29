@@ -342,7 +342,7 @@ priv fn Site.build_kitchen(mut s: Site) {
         s.mesh.crate(-0.6, 1.235 + i.to_f32() * 0.36, -4.2, 3.4, 0.02, 0.08, 0.0, ink(0xff9a3cu32, GLOW))
         for k in 0u32..12u32 {
             if (k * 7u32 + i * 3u32) % 5u32 == 0u32 { continue }
-            let color = if k % 3u32 == 0u32 { 0xda291cu32 } else if k % 3u32 == 1u32 { 0xffc72cu32 } else { 0xf4f1eau32 }
+            let color = if k % 3u32 == 0u32 { 0xda291cu32 } else if k % 3u32 == 1u32 { 0xffbc0du32 } else { 0xf4f1eau32 }
             s.mesh.crate(-2.2 + k.to_f32() * 0.29, 0.93 + i.to_f32() * 0.36, -4.25, 0.15, 0.09, 0.15, 0.022, ink(color, GLOSS))
         }
     }
@@ -377,7 +377,7 @@ priv fn Site.build_kitchen(mut s: Site) {
     s.solid(-0.6, 0.0, -5.7, 2.4, 1.9, 0.5, 0.01, ink(0xd5dadcu32, METAL))
     for i in 0u32..18u32 {
         let (x, y) = (-1.55 + (i % 6u32).to_f32() * 0.38, 0.3 + (i / 6u32).to_f32() * 0.5)
-        s.mesh.crate(x, y, -5.45, 0.32, 0.38, 0.05, 0.008, ink(if i % 4u32 == 0u32 { 0xffc72cu32 } else { 0xeef0f0u32 }, GLOSS))
+        s.mesh.crate(x, y, -5.45, 0.32, 0.38, 0.05, 0.008, ink(if i % 4u32 == 0u32 { 0xffbc0du32 } else { 0xeef0f0u32 }, GLOSS))
         s.mesh.crate(x, y + 0.27, -5.42, 0.12, 0.03, 0.03, 0.0, ink(DARK, GLOSS))
     }
 }
@@ -424,8 +424,8 @@ priv fn Site.build_drinks(mut s: Site) {
             math.Quat.from_rotation_y(0.5 + if i == 0u32 { 0.0 } else { std.f32.PI }).mul(math.Quat.from_rotation_x(-std.f32.abs(lean))),
             vec3(-5.7, 0.0, -1.95),
         )
-        s.mesh.block(vec3(-0.15, 0.0, 0.08), vec3(0.15, 0.62, 0.1), 0.004, ink(0xffc72cu32, GLOSS))
-        s.mesh.sign(0.0, 0.36, 0.102, 0.28, 0.35, sign_patch(SIGN_WET), ink(0xffc72cu32, GLOSS))
+        s.mesh.block(vec3(-0.15, 0.0, 0.08), vec3(0.15, 0.62, 0.1), 0.004, ink(0xffbc0du32, GLOSS))
+        s.mesh.sign(0.0, 0.36, 0.102, 0.28, 0.35, sign_patch(SIGN_WET), ink(0xffbc0du32, GLOSS))
     }
     s.mesh.reset()
     s.block_way(-5.7, 0.0, -1.95, 0.34, 0.6, 0.34)
@@ -448,9 +448,9 @@ priv fn Site.build_kiosks(mut s: Site, aspect: f32) {
         s.mesh.crate(0.0, low - 0.022, 0.066, w + 0.044, SCREEN_H + 0.044, 0.012, 0.003, ink(0x17181au32, GLOSS))
         s.mesh.sign(0.0, SCREEN_Y, 0.075, w, SCREEN_H, sign_patch(SIGN_SCREEN), ink(0xffffffu32, GLOW))
         // Sign
-        s.mesh.crate(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.03, 0.03, w + 0.12, 0.15, 0.17, 0.02, ink(0xffc72cu32, GLOSS))
+        s.mesh.crate(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.03, 0.03, w + 0.12, 0.15, 0.17, 0.02, ink(0xffbc0du32, GLOSS))
         let sign_w = std.f32.min(w, 0.72)
-        s.mesh.sign(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.105, 0.1155, sign_w, sign_w * 0.18, sign_patch(SIGN_ORDER), ink(0xffc72cu32, GLOSS))
+        s.mesh.sign(0.0, SCREEN_Y + SCREEN_H * 0.5 + 0.105, 0.1155, sign_w, sign_w * 0.18, sign_patch(SIGN_ORDER), ink(0xffbc0du32, GLOSS))
         // Receipt slot and card reader
         s.mesh.crate(-w * 0.2, low - 0.17, 0.1, w * 0.36, 0.05, 0.02, 0.004, ink(0xe4e2ddu32, GLOSS))
         s.mesh.crate(-w * 0.2, low - 0.15, 0.108, w * 0.3, 0.012, 0.012, 0.0, ink(0x17181au32, MATTE))
@@ -509,7 +509,7 @@ priv fn Site.build_tables(mut s: Site) {
         s.block_way(x, 0.0, z, 0.8, 0.75, 0.8)
         for k in 0u32..2u32 {
             let side = if k == 0u32 { -1.0 } else { 1.0 }
-            s.stool(x + side * 0.72, z, 0.47, if (i.to_u32() + k) % 2u32 == 0u32 { 0xffc72cu32 } else { 0xda291cu32 })
+            s.stool(x + side * 0.72, z, 0.47, if (i.to_u32() + k) % 2u32 == 0u32 { 0xffbc0du32 } else { 0xda291cu32 })
             let taken = (i == 0u64 && k == 0u32) || (i == 3u64 && k == 1u32)
             if !taken { s.seat(x + side * 0.68, z, side * half_pi, 0.76, vec3(x + side * 1.25, 0.0, z)) }
         }
@@ -530,7 +530,7 @@ priv fn Site.build_tables(mut s: Site) {
 
 /// The play corner: a pit of nuts with a slide into it.
 priv fn Site.build_play(mut s: Site) {
-    let (yellow, red, blue) = (ink(0xffc72cu32, GLOSS), ink(0xda291cu32, GLOSS), ink(0x1f78c8u32, GLOSS))
+    let (yellow, red, blue) = (ink(0xffbc0du32, GLOSS), ink(0xda291cu32, GLOSS), ink(0x1f78c8u32, GLOSS))
     s.solid(4.2, 0.0, -5.1, 0.2, 0.45, 1.4, 0.03, blue)
     s.solid(4.2, 0.0, -3.0, 0.2, 0.45, 0.6, 0.03, blue)
     s.solid(8.8, 0.0, -4.25, 0.2, 0.45, 3.1, 0.03, blue)
@@ -547,7 +547,7 @@ priv fn Site.build_play(mut s: Site) {
             math.Quat.from_rotation_y(k * 1.3).mul(math.Quat.from_rotation_x((lift - 0.5) * 1.6)), vec3(x, 0.1 + lift * 0.16, z),
         )
         let color = match i % 9u32 {
-            0u32 => ink(0xffc72cu32, METAL),
+            0u32 => ink(0xffbc0du32, METAL),
             1u32 => ink(0xda5a3cu32, METAL),
             2u32 => ink(0x4c94d8u32, METAL),
             3u32 => ink(0xd6a24au32, METAL),
@@ -631,9 +631,9 @@ priv fn Site.build_extras(mut s: Site) {
     }
     s.mesh.rod(vec3(0.16, 0.5, 0.0), vec3(0.42, 0.46, 0.05), 0.045, steel)
     s.mesh.rod(vec3(0.42, 0.46, 0.05), vec3(0.72, 0.5, 0.04), 0.045, steel)
-    s.mesh.ball(0.76, 0.5, 0.04, 0.075, ink(0xffc72cu32, GLOSS))
+    s.mesh.ball(0.76, 0.5, 0.04, 0.075, ink(0xffbc0du32, GLOSS))
     s.mesh.rod(vec3(-0.16, 0.5, 0.0), vec3(-0.3, 0.25, -0.12), 0.045, steel)
-    s.mesh.ball(-0.31, 0.2, -0.14, 0.075, ink(0xffc72cu32, GLOSS))
+    s.mesh.ball(-0.31, 0.2, -0.14, 0.075, ink(0xffbc0du32, GLOSS))
     s.mesh.lathe(0.0, 0.0, [(0.0, 1.0), (0.2, 1.0), (0.18, 1.12), (0.0, 1.16)], 18u32, true, ink(0xda291cu32, GLOSS))
     s.mesh.reset()
     s.spots.push(Spot { what: .Mascot, at: vec3(8.5, 1.1, 1.05) })
@@ -653,7 +653,7 @@ priv fn Site.build_extras(mut s: Site) {
     for i in 0u64..4u64 {
         let (x, z) = hung[i]
         s.mesh.rod(vec3(x, 2.25, z), vec3(x, CEILING, z), 0.008, dark)
-        s.mesh.lathe(x, z, [(0.2, 2.02), (0.14, 2.16), (0.04, 2.25), (0.0, 2.26)], 6u32, false, ink(0xffc72cu32, GLOSS))
+        s.mesh.lathe(x, z, [(0.2, 2.02), (0.14, 2.16), (0.04, 2.25), (0.0, 2.26)], 6u32, false, ink(0xffbc0du32, GLOSS))
         s.mesh.ball(x, 2.08, z, 0.055, ink(0xfff1d0u32, GLOW))
     }
     // Plants

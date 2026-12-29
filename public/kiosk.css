@@ -1,16 +1,27 @@
 /* The self-order kiosk at /kiosk. It stands in for the whole page, so the shop's own header and footer go. */
+@font-face {
+  font-family: 'Figtree';
+  src: url('/fonts/figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
 .topbar, .site-footer { display: none; }
 #app-main { display: flex; flex: 1; }
 
 .kiosk {
-  --yellow: #ffc72c;
+  --yellow: #ffbc0d;
+  --yellow-edge: #c08b00;
   --red: #da291c;
+  --green: #1f6b3a;
+  --ink: #292929;
   --line: #dcdcdc;
+  --font: 'Figtree', var(--font-sans);
   /* As tall as fits, and shaped like the real thing. The rest of the height is for the sign, case and stand. */
   --screen-h: max(430px, 100dvh - 246px);
   --screen-w: min(100vw - 28px, var(--screen-h) * 0.8);
   position: relative;
   isolation: isolate;
+  font-family: var(--font);
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -33,7 +44,7 @@
   background: var(--yellow);
   color: #1c1a17;
   box-shadow: 0 5px 14px #0004, inset 0 -3px 0 #e0a80f;
-  font: 700 clamp(1.25rem, 5vw, 2.1rem) / 1.2 var(--font-sans);
+  font: 700 clamp(1.25rem, 5vw, 2.1rem) / 1.2 var(--font);
   letter-spacing: 0.14em;
   text-align: center;
   white-space: nowrap;
@@ -92,7 +103,7 @@
   line-height: 1.15;
   text-align: left;
 }
-.kiosk .kiosk-jump:hover { background: #fff6d8; text-decoration: none; }
+.kiosk .kiosk-jump:hover { border-radius: 0 12px 12px 0; background: #fff6d8; text-decoration: none; }
 .kiosk-jump .kiosk-art { flex: none; width: 24px; height: 20px; }
 .kiosk .kiosk-jump--leave { margin-top: auto; justify-content: center; color: #6b6b6b; }
 
@@ -100,7 +111,7 @@
 .kiosk__menu { overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px; }
 .kiosk__menu section { scroll-margin-top: 12px; }
 .kiosk__menu section + section { margin-top: 24px; }
-.kiosk__title { margin: 0 0 11px; font: 700 1.38em / 1.2 var(--font-sans); }
+.kiosk__title { margin: 0 0 11px; font: 700 1.38em / 1.2 var(--font); }
 .kiosk__legal { margin: 26px 0 0; color: #6b6b6b; font-size: 0.75em; }
 
 .kiosk-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
@@ -112,6 +123,7 @@
   min-height: 7.4em;
   padding: 6px 8px 6px 12px;
   border: 1px solid var(--line);
+  border-radius: 12px;
   background: #fff;
   font-weight: 700;
   text-align: left;
@@ -133,7 +145,7 @@
 }
 
 .kiosk-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.6em, 1fr)); gap: 9px; }
-.kiosk-item { display: flex; flex-direction: column; padding: 9px; border: 1px solid var(--line); }
+.kiosk-item { display: flex; flex-direction: column; padding: 11px; border: 1px solid var(--line); border-radius: 12px; }
 .kiosk-item > .kiosk-art { width: 100%; height: 6.6em; }
 .kiosk-item h3 { margin: 7px 0 2px; font-size: 1em; line-height: 1.2; }
 .kiosk-item p { margin: 0 0 9px; color: #5f5f5f; font-size: 0.86em; line-height: 1.3; }
@@ -141,9 +153,9 @@
 
 .kiosk .kiosk-btn {
   display: inline-block;
-  padding: 0.45em 0.7em;
-  border: 1px solid var(--yellow);
-  border-radius: 5px;
+  padding: 0.45em 1em;
+  border: 1px solid var(--yellow-edge);
+  border-radius: 48px;
   background: var(--yellow);
   color: #292929;
   font-weight: 700;
@@ -151,18 +163,19 @@
 }
 .kiosk .kiosk-btn:hover { background: #f2b600; }
 .kiosk .kiosk-btn.is-added { background: #2f8a3b; border-color: #2f8a3b; color: #fff; }
-.kiosk .kiosk-btn--plain { background: #fff; border-color: #b5b5b5; }
+.kiosk .kiosk-btn--plain { background: #fff; border-color: var(--ink); }
+.kiosk .kiosk-btn--plain:hover { background: #f4f4f4; }
 
 .kiosk__bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px #0000000f; }
 .kiosk__bag { position: relative; }
 .kiosk__bag .kiosk-art { width: 42px; height: 36px; }
-.kiosk__bag > span { position: absolute; top: -4px; right: -3px; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px / 19px var(--font-sans); text-align: center; }
+.kiosk__bag > span { position: absolute; top: -4px; right: -3px; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px / 19px var(--font); text-align: center; }
 .kiosk__bag-label { flex: 1; font-weight: 700; }
 
-.kiosk-upsell { width: min(88%, 340px); padding: 20px; border: 0; border-radius: 12px; text-align: center; box-shadow: 0 20px 60px #0008; }
+.kiosk-upsell { width: min(88%, 340px); padding: 22px; border: 0; border-radius: 20px; text-align: center; box-shadow: 0 20px 60px #0008; }
 .kiosk-upsell::backdrop { background: #0008; }
 .kiosk-upsell .kiosk-art { width: 130px; height: 100px; margin: auto; }
-.kiosk-upsell h2 { margin: 8px 0 2px; font: 700 1.4rem / 1.2 var(--font-sans); }
+.kiosk-upsell h2 { margin: 8px 0 2px; font: 700 1.4rem / 1.2 var(--font); }
 .kiosk-upsell p { margin: 0 0 14px; color: #6b6b6b; }
 .kiosk-upsell__choices { display: flex; flex-direction: column; gap: 8px; }
 .kiosk-upsell .kiosk-btn { width: 100%; }
@@ -173,7 +186,7 @@
 .kiosk[data-room] [data-diner] { display: inline-block; }
 .kiosk[data-room] .kiosk-jump--look { margin-top: auto; justify-content: center; font-weight: 700; }
 .kiosk[data-room] .kiosk-jump--leave { margin-top: 0; }
-.demo-banner { position: relative; z-index: 2; }
+.demo-banner { position: relative; z-index: 2; anchor-name: --banner; }
 .diner__view { position: fixed; inset: 0; z-index: -1; width: 100vw; height: 100dvh; opacity: 0; transition: opacity 0.6s; outline: none; cursor: pointer; }
 .kiosk[data-room] .diner__view { opacity: 1; }
 .kiosk__case, .kiosk__sign, .kiosk__stand { transition: opacity 0.6s, background-color 0.6s, border-color 0.6s, box-shadow 0.6s; }
@@ -184,25 +197,94 @@
 .kiosk[data-away] .diner__view { touch-action: none; }
 html:has(.kiosk[data-away]) { overflow: hidden; }
 
-.diner__hud { position: fixed; inset: 0; z-index: 1; pointer-events: none; color: #fff; font-size: 16px; }
+/* What floats over the room: white cards and pills, one golden button for the one thing to do now. */
+.diner__hud { position: fixed; inset: 72px 0 0; top: max(0px, anchor(--banner bottom)); z-index: 1; pointer-events: none; color: var(--ink); font-size: 16px; }
 .diner__hud > * { position: absolute; margin: 0; }
-.diner__hud > p { padding: 0.45em 0.8em; border-radius: 6px; background: #1c1a17d9; }
-.diner__goal { left: 16px; top: 72px; max-width: min(44%, 340px); border-left: 5px solid var(--yellow); font-weight: 700; }
-.diner__buttons { right: 16px; top: 72px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 46%; }
 .diner__hud button { pointer-events: auto; }
-.kiosk .diner__button { padding: 0.45em 0.8em; border: 0; border-radius: 6px; background: #1c1a17d9; color: #fff; font-size: 14px; }
-.kiosk .diner__button:hover { background: var(--yellow); color: #1c1a17; }
-.diner__dot { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px !important; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0007; }
-.diner__toast { left: 50%; top: 128px; width: max-content; max-width: min(88%, 540px); transform: translateX(-50%); text-align: center; line-height: 1.35; }
-.kiosk .diner__use { left: 50%; bottom: 76px; display: flex; align-items: center; gap: 0.6em; padding: 0.5em 0.9em; border: 0; border-radius: 6px; background: var(--yellow); color: #1c1a17; font-weight: 700; transform: translateX(-50%); white-space: nowrap; }
-.diner__use kbd { padding: 0.05em 0.45em; border-radius: 4px; background: #1c1a17; color: #fff; font: inherit; font-size: 0.86em; }
-.diner__hud > .diner__keys { left: 50%; bottom: 20px; transform: translateX(-50%); font-size: 13px; white-space: nowrap; }
+.diner__art { display: block; }
+.diner__order, .diner__toast { border-radius: 16px; background: #fff; box-shadow: 0 6px 24px #0003; }
+
+.diner__order {
+  left: 16px;
+  top: 16px;
+  width: min(100vw - 32px, 330px);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+  padding: 14px;
+}
+.diner__number {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  min-width: 58px;
+  height: 58px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--yellow);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  transition: background-color 0.3s, color 0.3s;
+}
+.diner__order:not([data-stage]) .diner__number { grid-row: auto; padding: 0; background: none; }
+.diner__number .diner__art { width: 54px; height: 54px; }
+.diner__order[data-stage="1"] .diner__number { background: var(--green); color: #fff; }
+.diner__goal { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+.diner__stages { display: flex; gap: 5px; }
+.diner__stages span { flex: 1; height: 6px; border-radius: 3px; background: #e6e6e6; overflow: hidden; }
+.diner__stages .is-done { background: var(--yellow); }
+.diner__stages .is-now::after { content: ''; display: block; width: 50%; height: 100%; border-radius: 3px; background: var(--yellow); }
+.diner__order[data-stage="4"] .diner__stages .is-done { background: var(--green); }
+.diner__tray { grid-column: 1 / -1; display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid #ececec; }
+.diner__tray .diner__art { width: 38px; height: 32px; }
+
+.diner__buttons { right: 16px; top: 16px; display: flex; gap: 8px; }
+.kiosk .diner__button { height: 40px; padding: 0 16px; border: 0; border-radius: 48px; background: #fff; font-size: 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 3px 12px #0003; }
+.kiosk .diner__button:hover { background: #fff3cf; }
+.kiosk .diner__button--round { display: grid; place-items: center; width: 40px; padding: 0; }
+.diner__button--round .diner__art { width: 22px; height: 22px; }
+
+.diner__hud > .diner__dot { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0007; }
+.diner__dot:has(~ .diner__use) { background: var(--yellow); scale: 1.7; }
+
+/* Captions sit low, where subtitles do. */
+.diner__toast { left: 50%; bottom: 142px; width: max-content; max-width: min(100vw - 32px, 480px); padding: 12px 20px; font-size: 17px; font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; transform: translateX(-50%); }
+.kiosk .diner__use { left: 50%; bottom: 76px; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px; border: 1px solid var(--yellow-edge); border-radius: 48px; background: var(--yellow); font-size: 18px; font-weight: 700; white-space: nowrap; box-shadow: 0 6px 20px #0004; transform: translateX(-50%); }
+.kiosk .diner__use:hover { background: #ffcb45; }
+.kiosk .diner__use:active { scale: 0.96; }
+.kiosk .diner__use:has(kbd) { padding-left: 11px; }
+.diner kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px; background: #fff; color: var(--ink); font: 700 12px/1 var(--font); box-shadow: 0 1px 0 1px #0003; }
+.diner__use kbd { min-width: 30px; height: 30px; border-radius: 50%; font-size: 16px; box-shadow: none; }
+.diner__keys { left: 50%; bottom: 22px; display: flex; gap: 18px; transform: translateX(-50%); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; text-shadow: 0 1px 3px #000c, 0 0 10px #0009; }
+.diner :is(.diner__keys, .diner__walk) span { display: flex; align-items: center; gap: 4px; }
+.diner__keys kbd { text-shadow: none; }
+.diner :is(.diner__keys, .diner__walk) kbd:last-of-type { margin-right: 3px; }
+
+/* At the kiosk, on its stand: the way into the room. */
+.kiosk[data-room] .diner__walk { position: absolute; z-index: 1; left: 50%; bottom: 16px; display: flex; align-items: center; height: 46px; padding: 0 20px; border: 0; border-radius: 48px; background: #fff; font-size: 17px; font-weight: 700; white-space: nowrap; box-shadow: 0 6px 24px #0005; transform: translateX(-50%); }
+.kiosk .diner__walk:hover { background: #fff3cf; }
+.kiosk .diner__walk kbd { min-width: 26px; height: 26px; background: var(--yellow); font-size: 14px; box-shadow: 0 1px 0 1px var(--yellow-edge); }
+.kiosk .diner__walk kbd:last-of-type { margin-right: 6px; }
 
 @media (max-width: 520px) {
   .kiosk { padding-top: 10px; }
   .kiosk .kiosk-jump { flex-direction: column-reverse; gap: 3px; padding: 8px 4px; font-size: 0.78em; text-align: center; }
   .kiosk .kiosk-jump--leave { padding-bottom: 4px; }
   .kiosk__menu { padding: 13px 10px; }
+  .diner__buttons { left: 12px; right: 12px; top: 10px; }
+  .kiosk .diner__button { flex: 1; padding: 0 8px; }
+  .kiosk .diner__button--round { flex: none; }
+  .diner__order { top: 60px; width: auto; left: 12px; right: 12px; padding: 10px; }
+  .diner__goal { font-size: 16px; }
+}
+/* A phone on its side has no height to spare. */
+@media (max-height: 480px) {
+  .diner__tray { display: none; }
+  .diner__toast { bottom: 106px; }
+  .kiosk .diner__use { bottom: 46px; }
+  .diner__keys { bottom: 12px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -218,5 +300,15 @@ html:has(.kiosk[data-away]) { overflow: hidden; }
   .kiosk-tile { animation-delay: calc(var(--arrive, 0s) + var(--i) * 70ms); }
   .kiosk-tile .kiosk-art { animation-delay: calc(var(--arrive, 0s) + var(--i) * 70ms + 90ms); }
   .kiosk__side .kiosk-jump { animation-delay: var(--arrive, 0s); }
+  .diner__order { animation: diner-in 0.5s cubic-bezier(0.2, 1.2, 0.4, 1) backwards; }
+  .diner__order[data-stage="1"] { animation: diner-ding 0.6s; }
+  .diner__buttons { animation: diner-in 0.5s 0.08s cubic-bezier(0.2, 1.2, 0.4, 1) backwards; }
+  .diner__toast, .diner__use, .diner__walk { animation: diner-rise 0.25s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+  .diner__stages .is-now::after { animation: diner-wait 1.4s ease-in-out infinite alternate; }
+  .kiosk .diner__use { transition: scale 0.1s; }
+  @keyframes diner-in { from { opacity: 0; translate: 0 -24px; } }
+  @keyframes diner-rise { from { opacity: 0; translate: 0 12px; } }
+  @keyframes diner-ding { 25% { scale: 1.07; rotate: -1.5deg; } 50% { rotate: 1.5deg; } }
+  @keyframes diner-wait { from { width: 18%; } to { width: 82%; } }
   @keyframes kiosk-pop { from { opacity: 0; transform: scale(0.7); } }
 }

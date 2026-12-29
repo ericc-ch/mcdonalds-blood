@@ -31,7 +31,7 @@ fn dish_taste(dish: u64) -> str {
 
 priv const BUN: u32 = 0xdd9540u32
 priv const LETTUCE: u32 = 0x5fa83cu32
-priv const CHEESE: u32 = 0xffc72cu32
+priv const CHEESE: u32 = 0xffbc0du32
 priv const STEEL: u32 = 0xb4bcc2u32
 priv const RED: u32 = 0xda291cu32
 priv const PAPER: u32 = 0xf4f1eau32

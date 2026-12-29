@@ -261,6 +261,9 @@ priv fn load_step(mut s: State, frame_ms: f64) -> bool fails { svg.Error } {
 
 priv fn playing(s: State) -> bool { !(s.game.mode is .Kiosk(_)) && !(s.game.mode is .Glide) }
 
+/// In front of a kiosk, with the room ready to be walked in.
+priv fn at_kiosk(s: State) -> bool { s.load == Load.Running && s.game.mode is .Kiosk(_) }
+
 priv fn act(mut s: State, mut cmds: web.Cmds<Msg>) {
     let effects: Vec<Effect> = []
     if s.game.mode is .Sit(_) {
@@ -327,18 +330,19 @@ priv fn input_of(s: State) -> Input {
 }
 
 priv fn on_key(mut s: State, down: bool, key: web.KeyEvent, mut cmds: web.Cmds<Msg>) {
-    if !playing(s) || key.in_editable { return }
     if !down {
         s.keys.retain({ k => k != key.code })
         return
     }
+    // At a kiosk the page has the keys, until diner.js says `walk`.
+    if s.game.mode is .Kiosk(_) || key.in_editable { return }
     // Ctrl, Alt and Meta belong to the browser.
     if (key.mods & (web.MOD_CTRL | web.MOD_ALT | web.MOD_META)) != 0u32 { return }
     match key.code {
         "KeyW" | "KeyA" | "KeyS" | "KeyD" | "ShiftLeft" | "ShiftRight" => (),
         "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" => cmds.prevent_default(),
         "KeyE" => {
-            if !key.repeat { act(mut s, mut cmds) }
+            if playing(s) && !key.repeat { act(mut s, mut cmds) }
             return
         }
         "KeyM" => {
@@ -375,6 +379,14 @@ priv fn on_hook(mut s: State, event: str, data: str, mut cmds: web.Cmds<Msg>) {
                 begin_trip(mut s, k, false, mut cmds)
             } else {
                 act(mut s, mut cmds)
+            }
+        }
+        "walk" => {
+            if s.game.mode is .Kiosk(k) {
+                start_sound(mut s, mut cmds)
+                begin_trip(mut s, k, false, mut cmds)
+                // Still held down, so the walk goes on once the camera is there.
+                s.keys.push(data.clone())
             }
         }
         "eat" => {
@@ -612,6 +624,7 @@ priv fn prompt(s: State) -> Option<str> {
 
 /// Everything `draw` depends on.
 priv fn hud_key(s: State) -> str {
+    if at_kiosk(s) { return "kiosk|${s.touch}" }
     if !playing(s) { return "" }
     let toast = if s.game.toast_left > 0.0 { s.game.toast.clone() } else { "" }
     let what = prompt(s) ?? ""
@@ -627,6 +640,55 @@ priv fn hud_button(cls: str, label: str, msg: Msg, mut v: web.View<Msg>) {
     }
 }
 
+/// A drawing from `public/kiosk.svg`.
+priv fn hud_art(s: State, name: str, mut v: web.View<Msg>) {
+    v.svg_el("svg") { v =>
+        v.class("diner__art")
+        v.aria_hidden()
+        v.svg_use { v => v.attr("href", "${s.art_url}#${name}") }
+    }
+}
+
+/// The order: its number, what to do next, how far along it is, and what is still on the tray.
+priv fn hud_order(s: State, mut v: web.View<Msg>) {
+    let stage = s.game.stage()
+    v.div { v =>
+        v.class("diner__order")
+        if stage is .Some(n) { v.data("stage", "${n}") }
+        v.span { v =>
+            v.class("diner__number")
+            if stage is .Some(_) { v.text("${s.game.number}") } else { hud_art(s, "logo", mut v) }
+        }
+        v.p { v =>
+            v.class("diner__goal")
+            v.attr("role", "status")
+            v.text(s.game.goal())
+        }
+        if stage is .Some(n) {
+            v.div { v =>
+                v.class("diner__stages")
+                v.aria_hidden()
+                for i in 0u32..ORDER_STAGES {
+                    v.span { v => v.class(if i < n { "is-done" } else if i == n { "is-now" } else { "" }) }
+                }
+            }
+            if n < 3u32 {
+                v.div { v =>
+                    v.class("diner__tray")
+                    for i in 0u64..s.game.order.len() { hud_art(s, DISHES[s.game.order[i]], mut v) }
+                }
+            }
+        }
+    }
+}
+
+priv fn hud_key_hint(keys: [str], what: str, mut v: web.View<Msg>) {
+    v.span { v =>
+        for i in 0u64..keys.len() { v.el("kbd") { v => v.text(keys[i]) } }
+        v.text(what)
+    }
+}
+
 priv fn draw(s: State, mut v: web.View<Msg>) {
     v.div { v =>
         v.class("diner")
@@ -638,17 +700,28 @@ priv fn draw(s: State, mut v: web.View<Msg>) {
             v.aria_label("The restaurant around the kiosk, in 3D")
             v.hook("diner")
         }
+        if at_kiosk(s) {
+            // diner.js answers its clicks, like those of the kiosk's own "Look around".
+            v.button { v =>
+                v.type_attr("button")
+                v.class("diner__walk")
+                v.data("diner", "look")
+                if s.touch { v.text("Walk around") } else { hud_key_hint(["W", "A", "S", "D"], "to walk around", mut v) }
+            }
+        }
         if playing(s) {
             v.div { v =>
                 v.class("diner__hud")
-                v.p { v =>
-                    v.class("diner__goal")
-                    v.attr("role", "status")
-                    v.text(s.game.goal())
-                }
+                hud_order(s, mut v)
                 v.div { v =>
                     v.class("diner__buttons")
-                    hud_button("diner__button", if s.muted { "Sound on" } else { "Sound off" }, .Mute, mut v)
+                    v.button { v =>
+                        v.type_attr("button")
+                        v.class("diner__button diner__button--round")
+                        v.aria_label(if s.muted { "Sound on" } else { "Sound off" })
+                        v.on_click(.Mute)
+                        hud_art(s, if s.muted { "muted" } else { "sound" }, mut v)
+                    }
                     hud_button("diner__button", "Back to the kiosk", .ToKiosk, mut v)
                     hud_button("diner__button", "Back to work", .Leave, mut v)
                 }
@@ -671,13 +744,13 @@ priv fn draw(s: State, mut v: web.View<Msg>) {
                 }
                 v.p { v =>
                     v.class("diner__keys")
-                    v.text(if s.touch {
-                        "Left thumb walks, right thumb looks"
-                    } else if s.locked {
-                        "WASD to walk · Shift to hurry · Esc for the mouse"
+                    if s.touch {
+                        v.text("Left thumb walks, right thumb looks")
                     } else {
-                        "WASD to walk · Click to look around"
-                    })
+                        hud_key_hint(["W", "A", "S", "D"], "Walk", mut v)
+                        hud_key_hint(["Shift"], "Hurry", mut v)
+                        if s.locked { hud_key_hint(["Esc"], "Free the mouse", mut v) } else { hud_key_hint(["Click"], "Look around", mut v) }
+                    }
                 }
             }
         }

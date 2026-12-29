@@ -17,6 +17,8 @@ struct View {
     pitch: f32
 }
 
+const ORDER_STAGES: u32 = 4u32
+
 /// Where the order is.
 @derive(Copy, Eq, Show)
 enum Step {
@@ -158,6 +160,18 @@ fn Game.goal(g: Game) -> str {
         .Eating => "Eat your order (${g.order.len()} left)",
         .Tidy => "Take the tray to the bin",
         .Full => "Done. You could go back to work now",
+    }
+}
+
+/// How many of the `ORDER_STAGES` the order has behind it: made, collected, eaten, tidied up.
+fn Game.stage(g: Game) -> Option<u32> {
+    match g.step {
+        .Browse => .None,
+        .Cooking => .Some(0u32),
+        .Ready => .Some(1u32),
+        .Carry | .Eating => .Some(2u32),
+        .Tidy => .Some(3u32),
+        .Full => .Some(ORDER_STAGES),
     }
 }
 

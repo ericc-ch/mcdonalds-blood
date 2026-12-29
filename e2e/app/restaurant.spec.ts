@@ -69,6 +69,8 @@ test.describe("3D restaurant", () => {
     await expect(page.locator("#kiosk-cart-count")).toHaveText("2");
     await page.getByRole("button", { name: "Eat in" }).click();
     await expect(goal(page)).toHaveText("Wait for number 42", { timeout: 20_000 });
+    await expect(page.locator(".diner__number")).toHaveText("42");
+    await expect(page.locator(".diner__tray use"), "the Big Mech and the washers").toHaveCount(2);
     await expect(screen(page)).toHaveCSS("opacity", "0");
     await expect(page.locator(".kiosk__case")).toHaveAttribute("inert", "");
     await expect(goal(page)).toHaveText("Number 42 is ready at the counter", { timeout: 50_000 });
@@ -82,13 +84,15 @@ test.describe("3D restaurant", () => {
     await expect(page.getByRole("link", { name: "90592A102" }).first()).toBeVisible();
   });
 
-  test("walking up to a kiosk opens it", async ({ page }) => {
+  test("W steps away from the kiosk and walks back up to it", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openRoom(page);
-    await page.getByRole("button", { name: "Look around" }).click();
-    await expect(goal(page)).toHaveText("Order something at a kiosk", { timeout: 20_000 });
-    await expect(prompt(page)).toBeHidden();
+    const hint = page.getByRole("button", { name: "to walk around" });
+    await expect(hint).toHaveText("WASDto walk around");
+    // Held down all the way, as people do.
     await page.keyboard.down("w");
+    await expect(goal(page)).toHaveText("Order something at a kiosk", { timeout: 20_000 });
+    await expect(hint).toBeHidden();
     await expect(prompt(page)).toHaveText("EUse the kiosk", { timeout: 20_000 });
     await page.keyboard.up("w");
     await page.keyboard.press("e");

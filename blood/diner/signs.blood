@@ -38,7 +38,7 @@ const BOARD_W: u64 = 256u64
 const BOARD_H: u64 = 128u64
 
 priv const INK: str = "#292421"
-priv const YELLOW: str = "#ffc72c"
+priv const YELLOW: str = "#ffbc0d"
 priv const TILE_RED: str = "#da291c"
 
 fn sign_patch(sign: u64) -> Patch {
@@ -95,8 +95,7 @@ priv fn draw_screen(mut out: str) {
     for i in 0u64..4u64 {
         let x = 100.0 + (i % 2u64).to_f64() * 151.0
         let y = 52.0 + (i / 2u64).to_f64() * 104.0
-        fill(mut out, x, y, 143.0, 96.0, "#dcdcdc")
-        fill(mut out, x + 1.0, y + 1.0, 141.0, 94.0, "#ffffff")
+        out.push("<rect x=\"${x + 0.5}\" y=\"${y + 0.5}\" width=\"142\" height=\"95\" rx=\"10\" fill=\"#fff\" stroke=\"#dcdcdc\"/>")
         lettering.push_line(mut out, names[i + 1u64], x + 9.0, y + 53.0, 13.0, true, INK)
         food(mut out, arts[i + 1u64], x + 72.0, y + 12.0, 66.0, 70.0)
     }
@@ -105,8 +104,8 @@ priv fn draw_screen(mut out: str) {
     fill(mut out, 0.0, 460.0, 410.0, 1.0, "#dcdcdc")
     food(mut out, "bag", 16.0, 466.0, 44.0, 38.0)
     lettering.push_line(mut out, "Your order", 70.0, 491.0, 14.0, true, INK)
-    fill(mut out, 292.0, 471.0, 106.0, 30.0, YELLOW)
-    center(mut out, "Eat in", 345.0, 491.0, 14.0, true, INK)
+    out.push("<rect x=\"304.5\" y=\"470.5\" width=\"90\" height=\"31\" rx=\"15.5\" fill=\"${YELLOW}\" stroke=\"#c08b00\"/>")
+    center(mut out, "Eat in", 349.5, 491.0, 14.0, true, INK)
 }
 
 priv fn draw_poster(mut out: str, which: u64) {
