@@ -21,7 +21,7 @@ blood test --engine native blood/solid/camera_tests.blood     # dragging the 3D 
 sh scripts/smoke.sh                                           # HTTP checks against the running server
 ```
 
-To put it online, run `bun run deploy`. [docs/deployment.md](docs/deployment.md) explains the setup: Fly.io behind Cloudflare, managed with [Alchemy](https://alchemy.run), about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
+To put it online, run `nix develop -c bun run deploy`. [docs/deployment.md](docs/deployment.md) explains the setup: Fly.io behind Cloudflare, managed with [Alchemy](https://alchemy.run), about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
 
 ## Comparison
 

@@ -13,11 +13,12 @@ visitor -> Cloudflare (TLS, CDN cache, adds the origin key) -> Fly machine (shar
 
 ## Deploy
 
-You need [Bun](https://bun.sh), a Fly.io account with a payment method, and access to the `ericc.ch` zone on Cloudflare. You do not need Docker or `flyctl`: Fly builds the image from the `Dockerfile`.
+You need a Fly.io account with a payment method or credit, and access to the `ericc.ch` zone on Cloudflare. Fly builds the image from the `Dockerfile`, but Alchemy starts that build through the Docker client and its `buildx` plugin. The Nix dev shell has both. No Docker daemon is needed, and Podman does not work here.
 
 ```sh
+nix develop
 bun install
-bunx alchemy profile edit --add Fly   # once: paste a token from https://fly.io/user/personal_access_tokens
+bunx alchemy profile edit --add Fly   # once: paste an organization token from the Tokens page of the Fly dashboard
 bun run plan                          # shows the changes, makes none
 bun run deploy
 ```
@@ -38,7 +39,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcdonnell.fly.dev/
 
 ### Later deploys
 
-Run `bun run deploy` again, then use **Caching > Configuration > Purge Everything** in Cloudflare. That empties the cache for all of `ericc.ch`, which is harmless. Without it, old pages stay for up to five minutes, and old drawings and preview images for much longer.
+Run `nix develop -c bun run deploy` again, then use **Caching > Configuration > Purge Everything** in Cloudflare. That empties the cache for all of `ericc.ch`, which is harmless. Without it, old pages stay for up to five minutes, and old drawings and preview images for much longer.
 
 Requests fail for a few seconds during a deploy, because one volume means one machine.
 
