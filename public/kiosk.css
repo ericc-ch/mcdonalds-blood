@@ -1,0 +1,189 @@
+/* The self-order kiosk at /kiosk. It stands in for the whole page, so the shop's own header and footer go. */
+.topbar, .site-footer { display: none; }
+#app-main { display: flex; flex: 1; }
+
+.kiosk {
+  --yellow: #ffc72c;
+  --red: #da291c;
+  --line: #dcdcdc;
+  /* As tall as fits, and shaped like the real thing. The rest of the height is for the sign, case and stand. */
+  --screen-h: max(430px, 100dvh - 246px);
+  --screen-w: min(100vw - 28px, var(--screen-h) * 0.8);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  padding-top: 18px;
+  background:
+    radial-gradient(60% 34% at 50% 0, #fff6de 0, transparent 100%),
+    repeating-linear-gradient(90deg, #0000 0 158px, #0000000a 158px 160px),
+    repeating-linear-gradient(0deg, #0000 0 78px, #0000000a 78px 80px),
+    linear-gradient(#cfc7b8, #a59b8a);
+}
+
+.kiosk__sign {
+  z-index: 1;
+  width: calc(var(--screen-w) + 26px);
+  padding: 0.32em 0;
+  margin-bottom: -8px;
+  border-radius: 9px;
+  background: var(--yellow);
+  color: #1c1a17;
+  box-shadow: 0 5px 14px #0004, inset 0 -3px 0 #e0a80f;
+  font: 700 clamp(1.25rem, 5vw, 2.1rem) / 1.2 'Archivo', sans-serif;
+  letter-spacing: 0.14em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.kiosk__case {
+  padding: 11px;
+  border: 5px solid #f4f3f0;
+  border-radius: 20px;
+  background: #17181a;
+  box-shadow: 0 18px 50px #0005;
+}
+.kiosk__screen {
+  position: relative;
+  width: var(--screen-w);
+  height: var(--screen-h);
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / 21% minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 5px;
+  background: #fff;
+  color: #292929;
+  font-size: clamp(11.5px, calc(var(--screen-w) / 37), 18px);
+}
+
+.kiosk__stand {
+  flex: 1;
+  min-height: 78px;
+  width: calc(var(--screen-w) - 30px);
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  padding: 20px 8% 0;
+  background: linear-gradient(90deg, #d9d7d2, #f6f5f2 20% 80%, #d2d0ca);
+}
+.kiosk__slot { width: 34%; height: 13px; border-radius: 4px; background: #202225; box-shadow: 0 0 0 5px #e4e2dd, 0 0 0 6px #bbb8b0; }
+.kiosk__reader { width: 20%; height: 100px; margin-top: -8px; border-radius: 9px; background: radial-gradient(circle 4px at 50% 18px, #46e06a 70%, transparent), linear-gradient(#34373b, #1d1f22); box-shadow: 0 0 0 4px #c9c6bf; }
+
+.kiosk-art { display: block; }
+.kiosk button { font: inherit; color: inherit; cursor: pointer; }
+.kiosk :is(a, button):focus-visible { outline: 3px solid #1f78c8; outline-offset: 2px; }
+
+/* Sections on the left */
+.kiosk__side { display: flex; flex-direction: column; padding: 14px 0 10px; overflow-y: auto; border-right: 1px solid var(--line); }
+.kiosk__side > .kiosk-art { width: 46%; aspect-ratio: 1; margin: 0 auto 14px; }
+.kiosk .kiosk-jump {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 8px;
+  border: 0;
+  background: none;
+  font-size: 0.84em;
+  line-height: 1.15;
+  text-align: left;
+}
+.kiosk .kiosk-jump:hover { background: #fff6d8; text-decoration: none; }
+.kiosk-jump .kiosk-art { flex: none; width: 24px; height: 20px; }
+.kiosk .kiosk-jump--leave { margin-top: auto; justify-content: center; color: #6b6b6b; }
+
+/* What scrolls */
+.kiosk__menu { overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px; }
+.kiosk__menu section { scroll-margin-top: 12px; }
+.kiosk__menu section + section { margin-top: 24px; }
+.kiosk__title { margin: 0 0 11px; font: 700 1.38em / 1.2 'Archivo', sans-serif; }
+.kiosk__legal { margin: 26px 0 0; color: #6b6b6b; font-size: 0.75em; }
+
+.kiosk-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.kiosk .kiosk-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 7.4em;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-weight: 700;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.kiosk .kiosk-tile:not(.kiosk-tile--broken):hover { border-color: var(--yellow); transform: scale(1.02); }
+.kiosk-tile .kiosk-art { flex: none; width: 47%; height: 6.2em; }
+.kiosk .kiosk-tile--broken { grid-column: 1 / -1; justify-content: center; }
+.kiosk-broken {
+  display: grid;
+  place-items: center;
+  width: 5.2em;
+  aspect-ratio: 1;
+  border: 3px solid #bdbdbd;
+  border-radius: 50%;
+  background: linear-gradient(-45deg, transparent 48.500%, #bdbdbd 48.500% 51.500%, transparent 51.500%);
+  color: #8a8a8a;
+  font-weight: 500;
+}
+
+.kiosk-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.6em, 1fr)); gap: 9px; }
+.kiosk-item { display: flex; flex-direction: column; padding: 9px; border: 1px solid var(--line); }
+.kiosk-item > .kiosk-art { width: 100%; height: 6.6em; }
+.kiosk-item h3 { margin: 7px 0 2px; font-size: 1em; line-height: 1.2; }
+.kiosk-item p { margin: 0 0 9px; color: #5f5f5f; font-size: 0.86em; line-height: 1.3; }
+.kiosk-item__buy { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto; }
+
+.kiosk .kiosk-btn {
+  display: inline-block;
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--yellow);
+  border-radius: 5px;
+  background: var(--yellow);
+  color: #292929;
+  font-weight: 700;
+  text-decoration: none;
+}
+.kiosk .kiosk-btn:hover { background: #f2b600; }
+.kiosk .kiosk-btn.is-added { background: #2f8a3b; border-color: #2f8a3b; color: #fff; }
+.kiosk .kiosk-btn--plain { background: #fff; border-color: #b5b5b5; }
+
+.kiosk__bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px #0000000f; }
+.kiosk__bag { position: relative; }
+.kiosk__bag .kiosk-art { width: 42px; height: 36px; }
+.kiosk__bag > span { position: absolute; top: -4px; right: -3px; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px / 19px 'IBM Plex Sans', sans-serif; text-align: center; }
+.kiosk__bag-label { flex: 1; font-weight: 700; }
+
+.kiosk-upsell { width: min(88%, 340px); padding: 20px; border: 0; border-radius: 12px; text-align: center; box-shadow: 0 20px 60px #0008; }
+.kiosk-upsell::backdrop { background: #0008; }
+.kiosk-upsell .kiosk-art { width: 130px; height: 100px; margin: auto; }
+.kiosk-upsell h2 { margin: 8px 0 2px; font: 700 1.4rem / 1.2 'Archivo', sans-serif; }
+.kiosk-upsell p { margin: 0 0 14px; color: #6b6b6b; }
+.kiosk-upsell__choices { display: flex; flex-direction: column; gap: 8px; }
+.kiosk-upsell .kiosk-btn { width: 100%; }
+
+@media (max-width: 520px) {
+  .kiosk { padding-top: 10px; }
+  .kiosk .kiosk-jump { flex-direction: column-reverse; gap: 3px; padding: 8px 4px; font-size: 0.78em; text-align: center; }
+  .kiosk .kiosk-jump--leave { padding-bottom: 4px; }
+  .kiosk__menu { padding: 13px 10px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kiosk__menu { scroll-behavior: smooth; }
+  /* The food arrives once the screen has. nav.js sets data-camera while it moves. */
+  .kiosk-tile, .kiosk__side .kiosk-jump { animation: kiosk-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+  .kiosk-tile .kiosk-art { animation: kiosk-pop 0.55s cubic-bezier(0.2, 1.7, 0.4, 1) backwards; }
+  .kiosk-tiles > :nth-child(1) { --i: 1; }
+  .kiosk-tiles > :nth-child(2) { --i: 2; }
+  .kiosk-tiles > :nth-child(3) { --i: 3; }
+  .kiosk-tiles > :nth-child(4) { --i: 4; }
+  .kiosk-tiles > :nth-child(5) { --i: 5; }
+  .kiosk-tile { animation-delay: calc(var(--arrive, 0s) + var(--i) * 70ms); }
+  .kiosk-tile .kiosk-art { animation-delay: calc(var(--arrive, 0s) + var(--i) * 70ms + 90ms); }
+  .kiosk__side .kiosk-jump { animation-delay: var(--arrive, 0s); }
+  @keyframes kiosk-pop { from { opacity: 0; transform: scale(0.7); } }
+}

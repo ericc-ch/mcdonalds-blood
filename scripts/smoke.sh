@@ -15,7 +15,7 @@ check() { # name, expected, actual
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 header() { h="$1"; shift; curl -s -D- -o /dev/null "$@" | tr -d '\r' | sed -n "s/^$h: //Ip"; }
 
-for path in / /c/fasteners /c/fasteners/socket-head-screws '/s?q=m6+bolt' /p/91251A101 /cart /orders \
+for path in / /kiosk /kiosk.css /kiosk.svg /c/fasteners /c/fasteners/socket-head-screws '/s?q=m6+bolt' /p/91251A101 /cart /orders \
   /quick-order /login /register /img/sku/91251A101.svg /cad/91251A101.stl /cad/91251A101.dxf \
   /cad3d.wasm /js/blood-dom.min.js /js/blood-gpu.min.js /sitemap.xml /robots.txt; do
   check "GET $path" 200 "$(status "$B$path")"

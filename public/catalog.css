@@ -50,12 +50,15 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 /* Top Bar — Strict 1-row, 3-zone contract */
+/* How close the logo is to remembering its name, 0 to 1. nav.js sets it. */
+@property --heat { syntax: '<number>'; inherits: true; initial-value: 0; }
 .topbar {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: #ffffff;
-  border-bottom: 2px solid var(--green);
+  background: color-mix(in oklab, #ffffff, #ffc72c calc(var(--heat) * 100%));
+  border-bottom: 2px solid color-mix(in oklch, var(--green), #da291c calc(var(--heat) * 100%));
+  transition: --heat 0.45s;
 }
 
 .topbar__inner {
@@ -73,12 +76,16 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--green);
   white-space: nowrap;
   flex-shrink: 0;
+  min-width: 5.6em; /* the names differ in length, and the search box should not move */
   text-decoration: none;
+  user-select: none;
+  touch-action: manipulation;
 }
-.brand:hover { text-decoration: none; color: var(--green-dark); }
+.brand, .brand:hover { color: color-mix(in oklch, var(--green), #da291c calc(var(--heat) * 100%)); }
+.brand:hover { text-decoration: none; }
+.brand__letter { display: inline-block; }
 
 .topbar__center {
   flex: 1;
@@ -1700,3 +1707,31 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   font-size: 0.72rem;
   color: var(--ink-muted);
 }
+
+/* Going to and from /kiosk, the camera moves: the page shrinks into the kiosk's screen, or grows out of it.
+   nav.js measures the screen: --x and --y from the middle of the window, --k its size, --cx and --cy what it cuts off. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-camera] { --turn: 1.3s cubic-bezier(0.6, 0, 0.3, 1); }
+  [data-camera] .demo-banner { view-transition-name: banner; }
+  [data-camera] :is(.topbar, .kiosk__sign) { view-transition-name: sign; }
+  /* The yellow bar becomes the sign. What is written on either keeps its shape. */
+  [data-camera]::view-transition-group(sign) { overflow: clip; border-radius: 9px; background: #ffc72c; animation-duration: 1.3s; animation-timing-function: cubic-bezier(0.6, 0, 0.3, 1); }
+  [data-camera]::view-transition-old(sign), [data-camera]::view-transition-new(sign) { height: 100%; object-fit: none; mix-blend-mode: normal; }
+  [data-camera]::view-transition-old(sign) { animation: 0.4s both fade-out; }
+  [data-camera]::view-transition-new(sign) { animation: 0.6s 0.45s both fade-in; }
+  [data-camera]::view-transition-old(root), [data-camera]::view-transition-new(root) { mix-blend-mode: normal; }
+  [data-camera='enter']::view-transition-old(root) { z-index: 1; animation: into-screen var(--turn) both, reveal 1.3s both; }
+  [data-camera='enter']::view-transition-new(root) { animation: around-screen var(--turn) both; }
+  [data-camera='leave']::view-transition-new(root) { z-index: 1; animation: into-screen var(--turn) reverse both, reveal 1.3s reverse both; }
+  [data-camera='leave']::view-transition-old(root) { animation: around-screen var(--turn) reverse both; }
+}
+@keyframes into-screen {
+  from { clip-path: inset(0); }
+  to { transform: translate(var(--x), var(--y)) scale(var(--k)); clip-path: inset(var(--cy) var(--cx)); }
+}
+@keyframes around-screen {
+  from { transform: translate(calc(var(--x) / var(--k) * -1), calc(var(--y) / var(--k) * -1)) scale(calc(1 / var(--k))); }
+}
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes reveal { 0%, 50% { opacity: 1; } 92%, 100% { opacity: 0; } }

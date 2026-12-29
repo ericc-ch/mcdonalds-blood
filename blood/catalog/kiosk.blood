@@ -1,0 +1,224 @@
+/// The easter egg: a fast-food self-order kiosk at `/kiosk`. Clicking the logo often enough leads there
+/// (see `tapLogo` in nav.js). Every item is a part from the catalog at its catalog price, so the order
+/// buttons fill the normal cart.
+namespace catalog
+
+struct KioskItem {
+    /// Symbol in public/kiosk.svg.
+    art: str
+    name: str
+    blurb: str
+    part: str
+}
+
+struct KioskSection {
+    id: str
+    name: str
+    items: Vec<KioskItem>
+}
+
+priv fn kiosk_menu() -> Vec<KioskSection> {
+    [
+        KioskSection { id: "burgers", name: "Burgers & Wraps", items: [
+            KioskItem { art: "tall-burger", name: "Big Mech", blurb: "Two all-steel nuts on a sesame hex bun.", part: "90592A102" },
+            KioskItem { art: "burger", name: "Quarter-20 Pounder", blurb: "1/4\"-20 bolts. Weight before plating.", part: "92865A166" },
+            KioskItem { art: "wrap", name: "Crispy Gasket Wrap", blurb: "Holds its sauce at 150 psi.", part: "9492K101" },
+        ] },
+        KioskSection { id: "beverages", name: "Beverages", items: [
+            KioskItem { art: "cup", name: "Large Coolant", blurb: "No ice. Also, not a drink.", part: "1287K101" },
+            KioskItem { art: "bottle", name: "Blue Threadlocker", blurb: "Sets in 24 hours. Please don't sip it.", part: "91458A101" },
+        ] },
+        KioskSection { id: "desserts", name: "Desserts", items: [
+            KioskItem { art: "cone", name: "Soft-Serve Spring", blurb: "The machine is working today.", part: "9657K101" },
+            KioskItem { art: "flurry", name: "McSwarfy", blurb: "Fresh chips, straight off the lathe.", part: "4289A101" },
+        ] },
+        KioskSection { id: "sides", name: "Sides", items: [
+            KioskItem { art: "nuggets", name: "Hex Nuggets", blurb: "10 pieces, 18-8 stainless.", part: "90592A101" },
+            KioskItem { art: "fries", name: "Machine Screw Fries", blurb: "50 pieces, black oxide. Extra crispy.", part: "91251A103" },
+            KioskItem { art: "rings", name: "O-Ring Rings", blurb: "10 pieces. Real Viton, never frozen.", part: "9464K101" },
+        ] },
+    ]
+}
+
+/// What is on the menu, for the sidebar and the big tiles: section id, label and picture.
+priv fn kiosk_tiles() -> Vec<(str, str, str)> {
+    [
+        ("burgers", "Burgers & Wraps", "tall-burger"),
+        ("beverages", "Beverages", "cup"),
+        ("desserts", "Desserts", "cone"),
+        ("sides", "Sides", "fries"),
+    ]
+}
+
+/// The kiosk and the room it stands in. The stylesheet is part of the content, so it comes and goes with it.
+pub fn draw_kiosk_main(site: Site, idx: CatalogIndex, mut v: web.View<web.NoMsg>) {
+    v.el("link") { v =>
+        v.attr("rel", "stylesheet")
+        v.attr("href", "/kiosk.css?v=${site.version}")
+    }
+    v.div { v =>
+        v.class("kiosk")
+        v.div { v => v.class("kiosk__sign"); v.text("ORDER HERE") }
+        v.div { v =>
+            v.class("kiosk__case")
+            v.div { v =>
+                v.class("kiosk__screen")
+                draw_kiosk_side(site, mut v)
+                v.div { v =>
+                    v.class("kiosk__menu")
+                    v.id("kiosk-menu")
+                    draw_kiosk_home(site, mut v)
+                    let sections = kiosk_menu()
+                    for si in 0u64..sections.len() { draw_kiosk_section(site, idx, sections[si], mut v) }
+                    v.p { v =>
+                        v.class("kiosk__legal")
+                        v.text("A joke, not a restaurant and not a store. Not affiliated with McDonald's or McMaster-Carr. Nothing here is food.")
+                    }
+                }
+                draw_kiosk_bar(site, mut v)
+                draw_kiosk_upsell(site, idx, mut v)
+            }
+        }
+        // Card reader and receipt slot
+        v.div { v =>
+            v.class("kiosk__stand")
+            v.aria_hidden()
+            v.span { v => v.class("kiosk__slot") }
+            v.span { v => v.class("kiosk__reader") }
+        }
+    }
+}
+
+priv fn draw_kiosk_art(site: Site, art: str, mut v: web.View<web.NoMsg>) {
+    v.svg_el("svg") { v =>
+        v.class("kiosk-art")
+        v.aria_hidden()
+        v.svg_use { v => v.attr("href", "/kiosk.svg?v=${site.version}#${art}") }
+    }
+}
+
+priv fn draw_kiosk_side(site: Site, mut v: web.View<web.NoMsg>) {
+    v.nav { v =>
+        v.class("kiosk__side")
+        v.aria_label("Menu sections")
+        draw_kiosk_art(site, "logo", mut v)
+        draw_kiosk_jump(site, "home", "Home", "bag", "kiosk-jump", mut v)
+        let tiles = kiosk_tiles()
+        for i in 0u64..tiles.len() {
+            let (id, name, art) = tiles[i]
+            draw_kiosk_jump(site, id, name, art, "kiosk-jump", mut v)
+        }
+        v.a("/") { v => v.class("kiosk-jump kiosk-jump--leave"); v.text("← Back to work") }
+    }
+}
+
+/// A button that scrolls the menu to a section.
+priv fn draw_kiosk_jump(site: Site, id: str, name: str, art: str, cls: str, mut v: web.View<web.NoMsg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class(cls)
+        v.data("kiosk-jump", id)
+        v.span { v => v.text(name) }
+        draw_kiosk_art(site, art, mut v)
+    }
+}
+
+priv fn draw_kiosk_home(site: Site, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("kiosk-home")
+        v.h1 { v => v.class("kiosk__title"); v.text("Discover our Menu") }
+        v.div { v =>
+            v.class("kiosk-tiles")
+            let tiles = kiosk_tiles()
+            for i in 0u64..tiles.len() {
+                let (id, name, art) = tiles[i]
+                draw_kiosk_jump(site, id, name, art, "kiosk-tile", mut v)
+            }
+            // Every real kiosk has one of these.
+            v.div { v =>
+                v.class("kiosk-tile kiosk-tile--broken")
+                v.aria_hidden()
+                v.span { v => v.class("kiosk-broken"); v.text("Image") }
+            }
+        }
+    }
+}
+
+priv fn draw_kiosk_section(site: Site, idx: CatalogIndex, sec: KioskSection, mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("kiosk-${sec.id}")
+        v.h2 { v => v.class("kiosk__title"); v.text(sec.name) }
+        v.div { v =>
+            v.class("kiosk-items")
+            for i in 0u64..sec.items.len() {
+                let item = sec.items[i]
+                if idx.find_part(item.part) is .Some(sku_i) {
+                    let s = idx.get_sku(sku_i)
+                    v.article { v =>
+                        v.class("kiosk-item")
+                        draw_kiosk_art(site, item.art, mut v)
+                        v.h3 { v => v.text(item.name) }
+                        v.p { v => v.text(item.blurb) }
+                        v.div { v =>
+                            v.class("kiosk-item__buy")
+                            v.strong { v => v.text(format_price(s.price_cents)) }
+                            draw_kiosk_add(s.part_number, "Add", "Add ${item.name}", mut v)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_kiosk_add(part: str, text: str, label: str, mut v: web.View<web.NoMsg>) {
+    v.form { v =>
+        v.attr("action", "/cart/add")
+        v.attr("method", "post")
+        v.data("cart-add", "1")
+        v.input { v => v.type_attr("hidden"); v.name_attr("part"); v.attr("value", part) }
+        v.input { v => v.type_attr("hidden"); v.name_attr("qty"); v.attr("value", "1") }
+        v.button { v =>
+            v.type_attr("submit")
+            v.class("kiosk-btn")
+            v.aria_label(label)
+            v.text(text)
+        }
+    }
+}
+
+priv fn draw_kiosk_bar(site: Site, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("kiosk__bar")
+        v.span { v =>
+            v.class("kiosk__bag")
+            draw_kiosk_art(site, "bag", mut v)
+            v.span { v => v.id("kiosk-cart-count"); v.text("0") }
+        }
+        v.span { v => v.class("kiosk__bag-label"); v.text("Your order") }
+        v.a("/cart") { v => v.class("kiosk-btn"); v.text("Review & pay") }
+    }
+}
+
+/// Opened by nav.js after the first item.
+priv fn draw_kiosk_upsell(site: Site, idx: CatalogIndex, mut v: web.View<web.NoMsg>) {
+    if idx.find_part("92141A101") is .Some(sku_i) {
+        let s = idx.get_sku(sku_i)
+        v.dialog { v =>
+            v.id("kiosk-upsell")
+            v.class("kiosk-upsell")
+            v.attr("aria-labelledby", "kiosk-upsell-title")
+            draw_kiosk_art(site, "washers", mut v)
+            v.h2 { v => v.id("kiosk-upsell-title"); v.text("Want washers with that?") }
+            v.p { v => v.text("${s.pack_qty} flat washers, ${format_price(s.price_cents)}") }
+            v.div { v =>
+                v.class("kiosk-upsell__choices")
+                draw_kiosk_add(s.part_number, "Yes, washer me up", "Yes, washer me up", mut v)
+                v.form { v =>
+                    v.attr("method", "dialog")
+                    v.button { v => v.type_attr("submit"); v.class("kiosk-btn kiosk-btn--plain"); v.text("No, I like it loose") }
+                }
+            }
+        }
+    }
+}

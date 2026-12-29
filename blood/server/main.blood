@@ -94,6 +94,7 @@ const ROUTE_SKU_IMG: u32 = 22u32
 const ROUTE_CAD: u32 = 23u32
 const ROUTE_STOCK: u32 = 24u32
 const ROUTE_OG: u32 = 25u32
+const ROUTE_KIOSK: u32 = 26u32
 
 /// Browsers revalidate quickly, the CDN holds pages for five minutes.
 const SHELL_CACHE_CONTROL: str = "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
@@ -153,6 +154,9 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/og/p/{part}", ROUTE_OG)?
     add_read_route(mut b, mut ids, "/og/c/{cat}", ROUTE_OG)?
     add_read_route(mut b, mut ids, "/og/c/{cat}/{sub}", ROUTE_OG)?
+    add_read_route(mut b, mut ids, "/kiosk", ROUTE_KIOSK)?
+    add_read_route(mut b, mut ids, "/kiosk.css", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/kiosk.svg", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/catalog.css", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
@@ -282,6 +286,8 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str, 
         ("/js/blood-dom.min.js", "application/javascript; charset=utf-8"),
         ("/js/blood-gpu.min.js", "application/javascript; charset=utf-8"),
         ("/cad3d.wasm", "application/wasm"),
+        ("/kiosk.css", "text/css; charset=utf-8"),
+        ("/kiosk.svg", "image/svg+xml"),
     ]
     for i in 0u64..code.len() {
         let (url, mime) = code[i]
@@ -1012,6 +1018,20 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         }
         let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
         return cache_and_serve_dynamic(mut h, ckey, move html, "blood-1m", ctx, t0, !no_cache)
+    }
+
+    if route_id == ROUTE_KIOSK {
+        let ckey = if is_partial { "P:/kiosk" } else { "F:/kiosk" }
+        if h.dyn_cache.lookup_str(ckey) is .Some(pg) {
+            return serve_shell(pg.raw, pg.gzip, pg.etag, "cache-ram", ctx, t0)
+        }
+        let meta = catalog.PageMeta {
+            title: "Order Here — McDonnell's",
+            description: "The machine is working today.",
+            canonical_path: "",
+        }
+        let html = render_html(h.site, meta, is_partial, { mut v => catalog.draw_kiosk_main(h.site, h.idx, mut v) })
+        return cache_and_serve_dynamic(mut h, ckey, move html, "blood", ctx, t0, true)
     }
 
     if route_id == ROUTE_PDP {

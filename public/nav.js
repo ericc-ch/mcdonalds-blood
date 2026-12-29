@@ -1,4 +1,4 @@
-/* McDonnell tiny navigation & live-typeahead layer (~3.4 KB gzipped):
+/* McDonnell navigation & live-typeahead layer:
  * - Hover, focus, and viewport IntersectionObserver HTML partial prefetching
  * - Primary-button mousedown navigation with in-place #app-main DOM swaps
  * - Live as-you-type search autocomplete (/api/suggest) with keyboard navigation
@@ -55,8 +55,9 @@
 
   const applySessionToHeader = (st) => {
     if (!st) return;
-    const badge = document.getElementById('header-cart-count');
-    if (badge && typeof st.cart_count === 'number') badge.textContent = String(st.cart_count);
+    if (typeof st.cart_count === 'number') {
+      for (const badge of document.querySelectorAll('#header-cart-count, #kiosk-cart-count')) badge.textContent = String(st.cart_count);
+    }
     const authSlot = document.getElementById('header-auth-slot');
     if (authSlot) {
       authSlot.textContent = st.logged_in && st.user_name ? st.user_name : 'Sign In';
@@ -148,18 +149,21 @@
     }
   };
 
-  const swapHtml = (html, preserveRail) => {
-    const cur = document.getElementById('app-main');
-    if (!cur || !html) return false;
-    const oldRail = preserveRail ? document.getElementById('facet-rail') : null;
-    const railTop = oldRail ? oldRail.scrollTop : 0;
+  /** The content of a fetched page, or null if this page cannot show it. */
+  const parseMain = (html) => {
+    if (!html) return null;
     const tpl = document.createElement('template');
     tpl.innerHTML = html.trim();
     const next = tpl.content.firstElementChild;
-    if (!next || next.id !== 'app-main') return false;
-    // The site was updated while this tab was open, so the new page needs the new styles and scripts too.
-    if (next.getAttribute('data-version') !== VERSION) return false;
-    cur.replaceWith(next);
+    // With another version, the site was updated while this tab was open, and the new page needs the new styles
+    // and scripts too.
+    return next && next.id === 'app-main' && next.getAttribute('data-version') === VERSION ? next : null;
+  };
+
+  const swapMain = (next, preserveRail) => {
+    const oldRail = preserveRail ? document.getElementById('facet-rail') : null;
+    const railTop = oldRail ? oldRail.scrollTop : 0;
+    document.getElementById('app-main').replaceWith(next);
     syncHeader(next);
     closeSuggest();
     setupViewportPrefetch();
@@ -169,7 +173,37 @@
       const newRail = document.getElementById('facet-rail');
       if (newRail) newRail.scrollTop = railTop;
     }
-    return true;
+  };
+
+  // /kiosk is a self-order screen in a restaurant. On the way there the camera backs off until the page you were
+  // on turns out to be that screen, and on the way out it moves in again. The styles do the moving.
+  const kioskOf = (main) => main.querySelector('.kiosk');
+  const moveCamera = async (next, swap) => {
+    const root = document.documentElement;
+    const measure = () => {
+      const s = document.querySelector('.kiosk__screen').getBoundingClientRect();
+      const k = Math.max(s.width / innerWidth, s.height / innerHeight);
+      const set = (name, value) => root.style.setProperty(name, value);
+      set('--k', k);
+      set('--x', s.left + s.width / 2 - innerWidth / 2 + 'px');
+      set('--y', s.top + s.height / 2 - innerHeight / 2 + 'px');
+      set('--cx', (innerWidth - s.width / k) / 2 + 'px');
+      set('--cy', (innerHeight - s.height / k) / 2 + 'px');
+    };
+    const entering = !!kioskOf(next);
+    root.dataset.camera = entering ? 'enter' : 'leave';
+    if (!entering) measure();
+    const move = document.startViewTransition(async () => {
+      const sheet = next.querySelector('link[rel="stylesheet"]');
+      const styled = sheet && new Promise((resolve) => { sheet.onload = sheet.onerror = resolve; });
+      swap();
+      await styled;
+      if (!entering) return;
+      kioskOf(next).style.setProperty('--arrive', '1s');
+      measure();
+    });
+    await move.finished;
+    delete root.dataset.camera;
   };
 
   const renderWarehouseData = (data) => {
@@ -222,15 +256,68 @@
     const seq = ++navSeq;
     const html = await prefetch(href);
     if (seq !== navSeq) return;
-    if (!html || !swapHtml(html, preserveRail)) {
+    const next = parseMain(html);
+    if (!next) {
       location.href = href;
       return;
     }
-    if (push) history.pushState({ y: 0 }, '', href);
-    if (!preserveRail) {
-      window.scrollTo(0, scrollY);
-      if (scrollY > 0) requestAnimationFrame(() => window.scrollTo(0, scrollY));
-    }
+    const swap = () => {
+      swapMain(next, preserveRail);
+      if (kioskOf(next)) showGuess(0); // the header is out of sight, and starts over on the way back
+      if (push) history.pushState({ y: 0 }, '', href);
+      if (!preserveRail) {
+        window.scrollTo(0, scrollY);
+        if (scrollY > 0) requestAnimationFrame(() => window.scrollTo(0, scrollY));
+      }
+    };
+    const throughKiosk = !kioskOf(next) !== !kioskOf(document);
+    if (throughKiosk && document.startViewTransition && !calm.matches) await moveCamera(next, swap);
+    else swap();
+  };
+
+  // The logo is not sure of its own name. Every click is another guess, a little warmer than the last, and left
+  // alone it cools off again. The right one opens the kiosk.
+  const GUESSES = ['McDonnell', 'McDougal', 'McWrench', 'McMustard', 'McPickle', 'McHungry', 'McDonut', 'McDonal', 'McDonald’s'];
+  const RIGHT = GUESSES.length - 1;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const brand = document.querySelector('.brand');
+  let guess = 0;
+  let coolTimer = null;
+  const showGuess = (n) => {
+    guess = n;
+    brand.closest('.topbar').style.setProperty('--heat', n / RIGHT);
+    brand.setAttribute('aria-label', GUESSES[n]);
+    const letters = [...GUESSES[n]].map((letter) => {
+      const el = document.createElement('span');
+      el.className = 'brand__letter';
+      el.textContent = letter;
+      return el;
+    });
+    brand.replaceChildren(...letters);
+    if (calm.matches) return;
+    letters.forEach((el, i) => {
+      if (i > 1) el.animate({ transform: ['translateY(-60%) rotate(-12deg)', 'none'], opacity: [0, 1] },
+        { duration: 260, delay: i * 18, easing: 'cubic-bezier(0.2, 1.6, 0.4, 1)', fill: 'backwards' });
+    });
+    brand.animate({ transform: ['none', `rotate(${-n * 0.5}deg) scale(${1 + n * 0.02})`, `rotate(${n * 0.4}deg)`, 'none'] }, 320);
+  };
+  const coolOff = () => {
+    showGuess(guess - 1);
+    if (guess > 0) coolTimer = setTimeout(coolOff, 450);
+  };
+  const tapLogo = () => {
+    if (guess === RIGHT) return; // on its way
+    clearTimeout(coolTimer);
+    showGuess(guess + 1);
+    if (location.pathname !== '/') navigate('/');
+    else window.scrollTo(0, 0);
+    if (guess === RIGHT - 2) prefetch('/kiosk');
+    if (guess === RIGHT) setTimeout(() => navigate('/kiosk'), 750);
+    else coolTimer = setTimeout(coolOff, 2500);
+  };
+  const follow = (a) => {
+    if (a === brand) tapLogo();
+    else navigate(a.href, { preserveRail: a.hasAttribute('data-preserve-rail') });
   };
 
   // Live as-you-type autocomplete (/api/suggest?q=...) using safe DOM node builders (zero innerHTML!)
@@ -351,7 +438,7 @@
     if (!isInternal(a)) return;
     lastDownHref = a.href;
     lastDownAt = Date.now();
-    navigate(a.href, { push: true, scrollY: 0, preserveRail: a.hasAttribute('data-preserve-rail') });
+    follow(a);
   });
 
   const loadScript = (src) =>
@@ -442,6 +529,11 @@
       if (mode === '3d') mount3d(box);
       return;
     }
+    const jump = e.target && e.target.closest ? e.target.closest('[data-kiosk-jump]') : null;
+    if (jump) {
+      document.getElementById('kiosk-' + jump.getAttribute('data-kiosk-jump')).scrollIntoView();
+      return;
+    }
     const fillBtn = e.target && e.target.closest ? e.target.closest('[data-fill-sample]') : null;
     if (fillBtn) {
       const ta = document.getElementById('bom-textarea');
@@ -456,8 +548,18 @@
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (a.href === lastDownHref && Date.now() - lastDownAt < 500) return;
-    navigate(a.href, { push: true, scrollY: 0, preserveRail: a.hasAttribute('data-preserve-rail') });
+    follow(a);
   });
+
+  // The kiosk asks once per order, like they do.
+  let washersOffered = false;
+  const offerWashers = () => {
+    const offer = document.getElementById('kiosk-upsell');
+    if (!offer) return;
+    if (offer.open) offer.close();
+    else if (!washersOffered) offer.showModal();
+    washersOffered = true;
+  };
 
   // Search form & inline Add-to-Order progressive enhancement
   document.addEventListener('submit', async (e) => {
@@ -498,6 +600,7 @@
           sessionState = Object.assign(sessionState || { logged_in: false, user_name: '' }, { cart_count: cnt });
           applySessionToHeader(sessionState);
           cache.delete('/cart');
+          offerWashers();
           if (btn) {
             btn.textContent = 'Added ✓';
             btn.classList.add('is-added');

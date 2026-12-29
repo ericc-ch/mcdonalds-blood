@@ -1,0 +1,111 @@
+import { type Page } from "@playwright/test";
+import { cartCount, cents, expect, expectNoReload, markDocument, test } from "./helpers";
+
+const logo = (page: Page) => page.locator(".brand");
+const settled = (page: Page) => page.waitForFunction(() => !document.documentElement.dataset.camera);
+
+test("one click on the logo goes home, and the name slips for a moment", async ({ page }) => {
+  await page.goto("/cart");
+  await markDocument(page);
+  await logo(page).click();
+  await expect(page).toHaveURL("/");
+  await expect(logo(page)).toHaveAccessibleName("McDougal");
+  await expect(logo(page)).toHaveAccessibleName("McDonnell");
+  await expectNoReload(page);
+});
+
+test("the logo cools off one guess at a time", async ({ page }) => {
+  await page.goto("/");
+  for (let i = 0; i < 3; i++) await logo(page).click();
+  await expect(logo(page)).toHaveAccessibleName("McMustard");
+  for (const name of ["McWrench", "McDougal", "McDonnell"]) await expect(logo(page)).toHaveAccessibleName(name);
+  await expect(page).toHaveURL("/");
+});
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`enough clicks lead to the kiosk and back (motion: ${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/");
+    await markDocument(page);
+    for (let i = 0; i < 8; i++) await logo(page).click();
+    await expect(page).toHaveURL("/kiosk");
+    await settled(page);
+    await expect(page.getByText("ORDER HERE")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Discover our Menu" })).toBeVisible();
+    await expect(page.locator(".topbar")).toBeHidden();
+
+    await page.goBack();
+    await expect(page).toHaveURL("/");
+    await settled(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Industrial Hardware & Engineering Supply");
+    await expect(logo(page)).toHaveAccessibleName("McDonnell");
+    await expect(logo(page)).toBeVisible();
+    await expectNoReload(page);
+
+    // And it works a second time.
+    for (let i = 0; i < 8; i++) await logo(page).click();
+    await expect(page).toHaveURL("/kiosk");
+    await settled(page);
+    await page.getByRole("link", { name: "Back to work" }).click();
+    await expect(page).toHaveURL("/");
+  });
+}
+
+test("the menu sells real parts at their catalog price, and offers washers once", async ({ page }) => {
+  await page.goto("/kiosk");
+  const items = page.locator(".kiosk-item");
+  await expect(items).toHaveCount(10);
+  const menu = await items.evaluateAll((els) =>
+    els.map((el) => ({
+      name: el.querySelector("h3")!.textContent!,
+      blurb: el.querySelector("p")!.textContent!,
+      price: el.querySelector("strong")!.textContent!,
+      part: el.querySelector<HTMLInputElement>('input[name="part"]')!.value,
+    })),
+  );
+
+  const offer = page.getByRole("dialog", { name: "Want washers with that?" });
+  for (const [i, { name }] of menu.entries()) {
+    await page.getByRole("button", { name: `Add ${name}`, exact: true }).click();
+    if (i === 0) await offer.getByRole("button", { name: "Yes, washer me up" }).click();
+    await expect(offer).toBeHidden();
+    await expect(page.locator("#kiosk-cart-count")).toHaveText(String(i + 2));
+  }
+
+  await page.getByRole("link", { name: "Review & pay" }).click();
+  await expect(page).toHaveURL("/cart");
+  await settled(page);
+  await expect(cartCount(page)).toHaveText("11");
+  for (const { part } of menu) await expect(page.getByRole("link", { name: part }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "92141A101" }).first()).toBeVisible();
+
+  // The descriptions make claims about the parts.
+  for (const { name, blurb, price, part } of menu) {
+    const html = await (await page.request.get(`/p/${part}`)).text();
+    expect(html, `${name}: price`).toContain(price);
+    expect(cents(price)).toBeGreaterThan(0);
+    const pieces = blurb.match(/^(\d+) pieces/)?.[1];
+    if (pieces) expect(html.replace(/<[^>]*>/g, ""), `${name}: pack`).toMatch(new RegExp(`pack of ${pieces}\\b`, "i"));
+  }
+  const pounder = menu.find((item) => item.name === "Quarter-20 Pounder")!;
+  expect(await (await page.request.get(`/p/${pounder.part}`)).text()).toContain("1/4&quot;-20");
+});
+
+test("the sidebar scrolls to a section", async ({ page }) => {
+  await page.goto("/kiosk");
+  const sides = page.getByRole("heading", { name: "Sides" });
+  await expect(sides).not.toBeInViewport();
+  await page.getByRole("navigation", { name: "Menu sections" }).getByRole("button", { name: "Sides" }).click();
+  await expect(sides).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY), "only the screen scrolls").toBe(0);
+});
+
+test("the kiosk loads its own files only when it is opened", async ({ page, request }) => {
+  const files: string[] = [];
+  page.on("request", (r) => void (/kiosk\.(css|svg)/.test(r.url()) && files.push(r.url())));
+  await page.goto("/", { waitUntil: "networkidle" });
+  expect(files).toEqual([]);
+  await page.goto("/kiosk", { waitUntil: "networkidle" });
+  expect(files.length).toBeGreaterThanOrEqual(2);
+  for (const url of files) expect((await request.get(url)).headers()["cache-control"], url).toContain("immutable");
+});
