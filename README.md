@@ -22,6 +22,7 @@ Without Nix, install Blood 0.0.25, `clang` and `lld`, then run `sh scripts/dev.s
 blood check && blood lint blood/                              # types and lint
 blood test --engine native blood/solid/mesh_tests.blood       # 3D triangle ordering
 blood test --engine native blood/solid/camera_tests.blood     # dragging the 3D view
+blood test --engine native blood/diner/game_tests.blood       # rules of the Easter egg
 sh scripts/smoke.sh                                           # HTTP checks against the running server
 bun install && bun run test                                   # every feature in a real browser
 ```
@@ -64,6 +65,8 @@ The NextFaster column comes from its README and source code, read in December 20
 - **Pages.** Home and category pages are built ahead of time. Subcategory, search and product pages are rendered on request and kept in a small in-memory cache. They are the same for everyone, so a CDN can cache them. `public/nav.js` then fills in the cart count and account name, preloads links and swaps page content without a full reload. Scripts and styles have a version in their address, so browsers keep them until a deploy changes them.
 - **Orders.** Checkout runs in one transaction: it saves the order, empties the cart and lowers the simulated stock. Stock refills every day at midnight UTC.
 - **3D viewer.** A WebAssembly module written in Blood, loaded only when the pointer or the keyboard reaches the 3D tab. The part's 3 KB model is fetched with the page. The 2D drawing stays in place until the first 3D frame is ready.
+- **Looks.** Colors come from McMaster-Carr's stylesheet. Their typefaces are licensed, so your system's Helvetica or Arial stands in for the text, and a squeezed [Jost](https://indestructibletype.com/Jost.html) for the logo and menu.
+- **There is an Easter egg.** It is in `blood/diner`, but finding it on the site is more fun. The site can't remember its own name, and it helps to be patient with it.
 
 | Path | Contents |
 | --- | --- |
@@ -71,6 +74,8 @@ The NextFaster column comes from its README and source code, read in December 20
 | `blood/server` | HTTP routes, database, accounts |
 | `blood/ssg` | Builds the static pages |
 | `blood/cad3d` | 3D viewer |
+| `blood/diner` | The Easter egg. Spoilers inside |
+| `blood/lettering` | Font outlines, for text in images |
 | `blood/solid` | 3D geometry, shared by the viewer and the preview images |
 | `alchemy.run.ts` | The whole deployment |
 | `vendor` | [blood-web](https://github.com/anomalyco/blood-web), unmodified |
@@ -91,5 +96,6 @@ These are for spotting our own regressions, not for comparing with other sites. 
 | Subcategory page 50 from the database (`?mode=db`) | 24 ms |
 | Memory in use, and peak during the smoke test, in a 256 MB container | 82 MB, 99 MB |
 | Database file | 75 MB |
-| JavaScript on every page, gzipped | 7.5 KB |
-| 3D viewer, only when opened, gzipped | 102 KB |
+| JavaScript on every page, gzipped | 7.9 KB |
+| 3D viewer, only when opened, gzipped | 103 KB |
+| Easter egg, only when found, gzipped | 345 KB |

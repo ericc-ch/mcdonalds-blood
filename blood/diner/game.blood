@@ -461,7 +461,7 @@ priv fn Game.slide(mut g: Game, dt: f32, mut out: Vec<Effect>) {
         g.view.pitch = -0.35 * std.f32.sin(k * std.f32.PI)
     } else {
         g.mode = .Walk
-        g.velocity = math.Vec2.new(0.0, -1.6)
+        g.velocity = math.Vec2.ZERO
         g.say("You are now 4% zinc.")
         out.push(.Play(.Nuts))
     }

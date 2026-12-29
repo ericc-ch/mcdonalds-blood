@@ -7,9 +7,19 @@ const prompt = (page: Page) => page.locator(".diner__use");
 const screen = (page: Page) => page.locator(".kiosk__screen");
 
 const openRoom = async (page: Page) => {
-  // The room checks how long its first frames take, and here the processor draws them. Without this it does not wait
-  // for them and finds itself fast.
-  await page.addInitScript(() => { WebGL2RenderingContext.prototype.readPixels = () => {}; });
+  // The processor draws the room here, and it would find that too slow. So every frame says it took 90 ms, however
+  // long it really takes. That also makes the game run at the same speed everywhere.
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    let time = 0;
+    let frame = 0;
+    window.requestAnimationFrame = (run) =>
+      request((now) => {
+        if (now !== frame) time += 90;
+        frame = now;
+        run(time);
+      });
+  });
   await page.goto("/kiosk");
   await expect(kiosk(page)).toHaveAttribute("data-room", "", { timeout: 20_000 });
 };
@@ -31,7 +41,8 @@ test("without WebGL2 the kiosk stays a drawing", async ({ page }) => {
   await expect(page.locator("[data-diner]").first()).toBeHidden();
 });
 
-test("on a slow machine too", async ({ page }) => {
+test("on a slow machine it stays a drawing too", async ({ page }) => {
+  test.slow();
   await page.addInitScript(() => {
     const draw = WebGL2RenderingContext.prototype.drawArrays;
     WebGL2RenderingContext.prototype.drawArrays = function (...args) {
@@ -41,7 +52,7 @@ test("on a slow machine too", async ({ page }) => {
   });
   await page.goto("/kiosk");
   const idle = () => page.evaluate(() => performance.now() - ((window as unknown as { lastDraw?: number }).lastDraw ?? Infinity));
-  await expect.poll(idle, { message: "it tries a few frames, then stops", timeout: 25_000 }).toBeGreaterThan(4000);
+  await expect.poll(idle, { message: "it tries a few frames, then stops", timeout: 60_000 }).toBeGreaterThan(4000);
   await expect(kiosk(page)).not.toHaveAttribute("data-room");
   await expect(page.locator("[data-diner]").first()).toBeHidden();
 });

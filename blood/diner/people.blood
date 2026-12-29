@@ -15,7 +15,6 @@ struct Body {
 }
 
 /// One model somewhere in the room.
-@derive(Copy)
 struct Draw {
     part: Range
     at: math.Transform

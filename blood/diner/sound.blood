@@ -24,6 +24,7 @@ fn loudness(sound: Sound) -> f32 {
 }
 
 /// White noise, the same every time.
+@derive(Copy)
 struct Noise {
     seed: u32
 }

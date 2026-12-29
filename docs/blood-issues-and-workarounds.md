@@ -1,6 +1,8 @@
 # Blood, blood-web and bsqlite: issues and workarounds
 
-Problems met while building this project with Blood 0.0.25, blood-web at `49f7dca` and bsqlite from the Blood 0.0.25 tag, and what we did about each.
+Problems met while building this project with Blood 0.0.25, blood-web at `49f7dca` and bsqlite from the Blood 0.0.25 tag, and what we did about each. On December 29, 2026 that was the latest blood-web commit, and Blood's main branch (`4478e7e`) still had these problems too. None of them are filed upstream yet.
+
+Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: small things that each cost a few minutes.
 
 ---
 
@@ -10,6 +12,7 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: `js/blood-gpu.js` creates its context with `{ antialias: false, depth: false }`, and the `BWGL` opcodes include no depth test or face culling. Drawing a 3D mesh in file order puts far triangles on top of near ones.
 - **Workaround**: `blood/solid/mesh.blood` builds a BSP tree once per model and emits triangles back to front each frame. Sorting by triangle centre is simpler but wrong for long, thin triangles such as the sides of a screw. `mesh_tests.blood` compares the painted order with the true nearest surface from 60 angles.
 - **Also**: with no antialiasing, the canvas is drawn at 2x or more and scaled down by the browser.
+- **Second workaround**: a room full of moving people cannot be sorted like that. `public/js/diner.js` asks the canvas for a WebGL2 context with a depth buffer and antialiasing before `blood-gpu` does. A canvas has only one context, so `blood-gpu` gets that one, whatever options it passes. The script also turns the depth test on, wraps `gl.clear` so that it clears depth, and does so again after a lost context. This relies on how `blood-gpu` works today.
 - **Upstream fix**: an opt-in `depth: true` context and a depth-test opcode.
 
 ### 1.2 The Blood packages and the JS runtime must come from the same commit
@@ -28,6 +31,34 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: `web_build` can hash asset names, but only for the pages it writes itself. Most pages here come from the server, and `nav.js` loads the 3D viewer by address, so neither would know the hashed names.
 - **Workaround**: `scripts/build.sh` makes one fingerprint of `public/` and the viewer. The generator gets it as an argument, the server reads it from `target/site/version`, and both write addresses such as `/nav.js?v=<version>`. `nav.js` takes the version from its own address. The server marks a file `immutable` only when the version in the address is the current one. Every swapped page fragment names its version too, so a tab from before a deploy loads the next page completely.
 - **Cost**: a change to one file makes browsers fetch all of them again, about 120 KB with the viewer.
+
+### 1.6 Raw WebGL2 commands, and nothing above them
+- **What happened**: `GpuBuf` covers shaders, vertex buffers, instancing, textures and framebuffers. There is no mesh, camera, material or light, and `pkg/gpu` and `pkg/shader` in Blood have no browser backend. The `math` package is good and has all the matrices.
+- **Workaround**: `blood/diner` brings its own modelling kit (`mesh.blood`), light map (`light.blood`) and shaders.
+
+### 1.7 What the GPU commands leave out
+- No depth-write mask or face culling. Glass is simply drawn last.
+- No index buffers, so every triangle carries three full vertices: 15 MB for the restaurant.
+- No mipmaps, so small text shimmers. The fragment shader averages nine samples instead.
+- Textures come from bytes in WASM memory, not from an image address, and partial updates always start at (0, 0).
+- Vertex attributes are never switched off. After an instanced draw, a later draw with fewer attributes still reads the old ones, so `blood/diner` uses one layout for everything.
+- The full-screen pass writes a depth of 0.5, which gets in the way once there is a depth buffer.
+
+### 1.8 No pointer lock, mouse movement or multi-touch
+- **What happened**: `PointerEvent` has positions but no `movementX`, there is no command to lock the pointer, and nothing to tell one thumb from another. A first-person view needs all three.
+- **Workaround**: a hook. `v.hook("diner")` hands the canvas to `public/js/diner.js`, which sends messages such as `look` and `stick` to the island. Hooks work well for this and are the only way for page scripts to send an island a message.
+
+### 1.9 A hook has to be registered before the island mounts
+- **What happened**: a hook loaded with `data-bw-hook-src` arrives after the first drawing commands, which is too late to choose the context in 1.1.
+- **Workaround**: `nav.js` loads the hook's script first, and adds the island to the page once everything is there.
+
+### 1.10 `fetch` returns text only
+- **What happened**: the reply is a `str`, so models, pictures and sound files cannot be loaded as they are.
+- **Workaround**: the part viewer's model is a text format. The restaurant loads only an SVG, and makes its models, signs and sounds itself when it opens, which takes about a second.
+
+### 1.11 An island cannot tell how long a frame takes to draw
+- **What happened**: the room should not show itself on a computer without a graphics card. But browsers do not wait for frames of a hidden canvas, so `dt_ms` looks perfect at 1 frame per second. `failIfMajorPerformanceCaveat` does not help, because Chrome gives out a software context anyway.
+- **Workaround**: until the room is visible, `public/js/diner.js` reads back one pixel per frame, which makes the browser wait. The island times six frames that way and gives up if they are slow.
 
 ---
 
@@ -64,6 +95,11 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 ### 3.4 Strict Ownership & `blood lint` Rules
 - **`moved_read_param`**: Borrowed (`read`) `str` parameters cannot be moved directly into owned struct fields. Workaround: `.clone()` explicitly when constructing returned structs.
 - **`unmarked_copy`**: Small all-Copy value structs (like `Vec3`) trigger a lint advice warning unless marked `@derive(Copy)`. Workaround: `@derive(Copy)` on `Vec3`.
+- **`large_copy_struct`**: the opposite advice above 64 bytes. A model with its position and color is 68 bytes, so it cannot be `Copy`.
+- **`swappable_str_params`**: more than three `str` parameters in a row are reported. Small structs with named fields are the way out, as in `KioskAdd`.
+- **`silent_catch`**: `catch { _ => … }` is reported even where every failure is handled alike. Naming each variant satisfies it.
+- **`needless_clone`** and **`shadowed_param`** were useful as they are.
+- Without a path, `blood lint` also checks `vendor/`, which we do not change. We run `blood lint blood/`.
 
 ### 3.5 Long `+` chains exceed the parser's nesting limit
 - **What happened**: joining about 120 lines of GLSL with `+` failed with `syntax_error: nesting exceeds maximum resolve depth`.
@@ -93,7 +129,19 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 - **What happened**: after adding a `Dep`, both `blood pkg fetch` and `blood check` stop with `the dep has no locked entry`.
 - **Workaround**: run `blood pkg lock` and commit `package.lock`.
 
-### 3.12 `std.url.push_query` adds no `?` or `&`
+### 3.12 A `catch` over several error types cannot have a catch-all arm
+- **What happened**: when a call can fail with two different error types, `_ => …` stops with `type_mismatch`.
+- **Workaround**: one arm per type, or a function that turns them into one type first. The arms must also name the type (`svg.Error.InvalidDimension`): `.InvalidDimension` is refused with `unsupported_pattern`.
+
+### 3.13 `blood check` and `blood lint` cannot run at the same time
+- **What happened**: they share a store on disk, and the second one fails.
+- **Workaround**: run them one after the other.
+
+### 3.14 There is no formatter
+- **What happened**: `blood fmt` answers `formatting is not implemented yet`.
+- **Workaround**: format by hand.
+
+### 3.15 `std.url.push_query` adds no `?` or `&`
 - **What happened**: it appends only `key=value`, so filter links became `/c/fasteners/socket-head-screwsmat=Brass`. Every filter, sort and page link led to a 404.
 - **Workaround**: use `std.url.push_with_query`, which adds the separator. `add_param` in `blood/catalog/views.blood` wraps it.
 
@@ -128,3 +176,32 @@ Problems met while building this project with Blood 0.0.25, blood-web at `49f7dc
 ### 4.7 Capability grants belong to the workspace
 - **What happened**: `http` and `tls` need grants for the packages they depend on, and those are only read from `workspace.blood`.
 - **Workaround**: keep the grants there, and copy that file into the image.
+
+### 4.8 A route answers `GET` only
+- **What happened**: `HEAD` requests get an error unless each route is added a second time, and there is no helper that serves a folder of files.
+- **Workaround**: `add_read_route` in `blood/server/main.blood` adds both, and the server loads its files at startup.
+
+---
+
+## 5. Paper cuts
+
+Names we guessed wrong, and what they are:
+
+| We wrote | Blood has |
+| --- | --- |
+| `std.text.words` | `std.text.words_views` |
+| `Date.from_days` | `std.time.civil_from_days` |
+| `std.math.min` | `std.num.min` for integers, `std.f32.min` and `std.f64.min` for floats |
+| `std.f32.rem(a, b)` | `a % b`, and `std.f32.fract(a)` for the part after the point |
+| `std.Vec.filled(value, n)` | `std.Vec.filled(n, value)` |
+| `s.slice(a, b)` | `s[a..b]`, plus `.clone()` to keep it |
+| `panic("…")`, `println("…")` | `dbg(value)` in tests. Printing needs `std.sys.Stdio` handed down from `main` |
+
+Things that surprised us:
+
+- `std.text.find`, `std.text.split_once` and `Vec.pop` fail with `std.NotFound` instead of returning an `Option`. `split_once` returns a struct, `Pair { before, after }`, not a tuple.
+- Borrowing has no sign: `f(x)`, not `f(&x)`. Closures are `{ x => … }`, and `fn (x) …` is refused.
+- Numbers in a tuple that comes out of an `if` need a type: `let (x, z): (f32, f32) = if …`.
+- A failed `assert` in a loop says which line, but not which round. Collect what is wrong in a string and `dbg` it.
+- blood-web has no helper for a `<link>` element, so the kiosk's stylesheet is written with `v.el("link")`.
+- `math` and `svg` come with Blood, but each is a separate dependency with its own line in `package.lock`.

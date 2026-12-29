@@ -227,7 +227,7 @@ priv fn rebuild(mut s: State) {
 }
 
 /// One step of loading. Returns false if it cannot go on.
-priv fn load_step(mut s: State, frame_ms: f64) -> bool {
+priv fn load_step(mut s: State, frame_ms: f64) -> bool fails { svg.Error } {
     match s.load {
         .Waiting => {
             if s.art == "" || s.screen.height < 1.0 { return true }
@@ -236,7 +236,7 @@ priv fn load_step(mut s: State, frame_ms: f64) -> bool {
             s.load = .Signs(0u64)
         }
         .Signs(i) => {
-            paint_sign(mut s.atlas, i, s.art) catch { _ => return false }
+            paint_sign(mut s.atlas, i, s.art)?
             s.load = if i + 1u64 < SIGN_RECTS.len() { .Signs(i + 1u64) } else { .Light(0u64) }
         }
         .Light(row) => {
@@ -419,13 +419,9 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
         .Port(p) => on_hook(mut s, p.event, p.data, mut cmds),
         .GpuContextLost(_, lost) => if !lost { s.fresh = true },
         .Frame(_, frame) => {
-            if s.load != Load.Running {
-                if !load_step(mut s, frame.dt_ms) { s.load = .Off }
-                if s.load == Load.Running { cmds.set_attr_sel(PAGE, "data-room", "") }
-            } else {
-                advance(mut s, std.f64.min(frame.dt_ms, 100.0) / 1000.0, frame.dt_ms, mut cmds)
+            next_frame(mut s, frame.dt_ms, mut cmds) catch {
+                svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => s.load = .Off,
             }
-            if s.load == Load.Running || s.load is .Trial(_) { cmds.gpu_owned(CANVAS, render(mut s)) }
             queue_frame(s, mut cmds)
         }
         _ => (),
@@ -434,6 +430,16 @@ priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> boo
     let changed = next != s.shown
     s.shown = next
     changed
+}
+
+priv fn next_frame(mut s: State, frame_ms: f64, mut cmds: web.Cmds<Msg>) fails { svg.Error } {
+    if s.load == Load.Running {
+        advance(mut s, std.f64.min(frame_ms, 100.0) / 1000.0, frame_ms, mut cmds)
+    } else {
+        if !load_step(mut s, frame_ms)? { s.load = .Off }
+        if s.load == Load.Running { cmds.set_attr_sel(PAGE, "data-room", "") }
+    }
+    if s.load == Load.Running || s.load is .Trial(_) { cmds.gpu_owned(CANVAS, render(mut s)?) }
 }
 
 priv fn advance(mut s: State, dt: f64, frame_ms: f64, mut cmds: web.Cmds<Msg>) {
@@ -529,7 +535,7 @@ priv fn push_tray(room: Room, at: math.Transform, dishes: [u64], receipt: bool, 
     if receipt { out.push(Draw { part: room.receipt, at: at.mul(math.Transform.from_translation(vec3(0.165, 0.014, 0.05))), tint: math.Vec3.ONE }) }
 }
 
-priv fn render(mut s: State) -> Vec<u8> {
+priv fn render(mut s: State) -> Vec<u8> fails { svg.Error } {
     let g = web.GpuBuf.new()
     let .Some(room) = s.room else { return g.to_vec() }
     let game = s.game
@@ -542,7 +548,7 @@ priv fn render(mut s: State) -> Vec<u8> {
         g.create_texture_rgba(TEX_LIGHT, LIGHT_W.to_u32(), LIGHT_H.to_u32(), s.light, true, false)
     }
     if s.fresh || serving != s.board {
-        let picture = paint_board(serving) catch { _ => [] }
+        let picture = paint_board(serving)?
         g.create_texture_rgba(TEX_BOARD, BOARD_W.to_u32(), BOARD_H.to_u32(), picture, true, false)
         s.board = serving
         s.fresh = false
