@@ -1424,7 +1424,11 @@ layer CatalogConn(move state: std.sync.Mutex<CatalogServer>, origin_key: str): h
 }
 
 priv fn serve_loop(listener: std.os.Fd, signals: std.sys.SignalWatcher) needs { http.ConnHandler, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
-    let (cycle, reactor, transport) = http.SignalCycle.open(listener, signals, http.ServeOptions { addr: http.ANY_ADDR })?
+    let (cycle, reactor, transport) = http.SignalCycle.open(listener, signals, http.ServeOptions {
+        addr: http.ANY_ADDR,
+        // The default of 32 is too low: a browser sends up to 20, and Cloudflare and Fly add a dozen.
+        config: http.Config { max_headers: 100 },
+    })?
     defer {
         cycle.close(mut reactor)
         reactor.close_sockets(transport)
