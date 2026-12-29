@@ -1,13 +1,10 @@
 #!/usr/bin/env sh
+# Builds what changed, then serves on http://localhost:3000. The first start seeds data/catalog.sqlite.
 set -eu
+cd "$(dirname "$0")/.."
 
-export PATH="$HOME/.local/bin:$HOME/.blood/bin:$PATH"
+sh scripts/build.sh
+mkdir -p data
 export PORT="${PORT:-3000}"
 export CATALOG_DB="${CATALOG_DB:-data/catalog.sqlite}"
-export SITE_DIR="${SITE_DIR:-target/site}"
-
-if [ ! -x target/mcmaster-server ] || [ ! -f target/site/index.html ]; then
-  sh scripts/build.sh
-fi
-
 exec ./target/mcmaster-server

@@ -1,0 +1,388 @@
+/// 3D CAD viewer island. It fetches the same `/cad/{part}.stl` the download button serves and draws
+/// it, so the preview is always exactly the file a visitor gets.
+///
+/// Initial state (`data-bw-state`): `{stl url}|{rrggbb material color}`.
+namespace cad3d
+
+const CANVAS: str = "#cad3d-canvas"
+const REQ_SIZE: u32 = 1u32
+const REQ_STL: u32 = 2u32
+const REQ_FRAME: u32 = 3u32
+const PROGRAM: u32 = 1u32
+const VERTICES: u32 = 1u32
+const FLOATS_PER_VERTEX: u32 = 6u32
+
+const VERT_GLSL: str = """
+#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_eye;
+uniform vec3 u_center;
+uniform vec2 u_scale;
+out vec3 v_normal;
+void main() {
+  vec3 p = a_pos - u_center;
+  gl_Position = vec4(dot(p, u_right) * u_scale.x, dot(p, u_up) * u_scale.y, 0.0, 1.0);
+  v_normal = vec3(dot(a_normal, u_right), dot(a_normal, u_up), dot(a_normal, u_eye));
+}
+"""
+
+const FRAG_GLSL: str = """
+#version 300 es
+precision highp float;
+in vec3 v_normal;
+uniform vec3 u_color;
+out vec4 o_color;
+void main() {
+  vec3 n = normalize(v_normal);
+  float key = max(dot(n, normalize(vec3(-0.45, 0.65, 0.62))), 0.0);
+  float fill = max(dot(n, normalize(vec3(0.8, -0.2, 0.5))), 0.0);
+  vec3 c = u_color * (0.36 + 0.62 * key + 0.18 * fill);
+  o_color = vec4(min(c, vec3(1.0)), 1.0);
+}
+"""
+
+@derive(Copy, Eq, Show)
+pub enum ViewPreset {
+    Iso
+    Side
+    End
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Down
+    Move
+    Up
+    Preset(ViewPreset)
+    ZoomIn
+    ZoomOut
+}
+
+@derive(Copy, Eq, Show)
+enum Load {
+    Loading
+    Ready
+    Failed
+}
+
+struct State {
+    url: str
+    color: Vec3
+    mesh: Mesh
+    load: Load
+    yaw: f64
+    pitch: f64
+    zoom: f64
+    preset: Option<ViewPreset>
+    dragging: bool
+    last_x: f64
+    last_y: f64
+    size: web.ResizeEvent
+    frame_queued: bool
+    program_ready: bool
+}
+
+/// `rrggbb` as 0..1 channels. The server always sends one; an unreadable value draws gray.
+priv fn parse_color(hex: str) -> Vec3 {
+    let rgb = std.enc.hex_decode_vec(hex) catch { std.Malformed => [] }
+    if rgb.len() != 3u64 { return Vec3 { x: 0.7, y: 0.7, z: 0.7 } }
+    Vec3 { x: rgb[0u64].to_f64() / 255.0, y: rgb[1u64].to_f64() / 255.0, z: rgb[2u64].to_f64() / 255.0 }
+}
+
+priv fn State.new(init: str) -> State {
+    let parts = init.split("|")
+    let s = State {
+        url: parts[0u64].clone(),
+        color: parse_color(if parts.len() > 1u64 { parts[1u64].clone() } else { "" }),
+        mesh: Mesh.build([]),
+        load: Load.Loading,
+        yaw: 0.0,
+        pitch: 0.0,
+        zoom: 1.0,
+        preset: .None,
+        dragging: false,
+        last_x: 0.0,
+        last_y: 0.0,
+        size: web.ResizeEvent { width: 0.0, height: 0.0, dpr: 1.0 },
+        frame_queued: false,
+        program_ready: false,
+    }
+    apply_preset(mut s, .Iso)
+    s
+}
+
+priv fn apply_preset(mut s: State, p: ViewPreset) {
+    let (yaw, pitch): (f64, f64) = match p {
+        .Iso => (0.75, 0.5),
+        .Side => (0.0, 0.0),
+        .End => (0.0, 1.5707963),
+    }
+    s.yaw = yaw
+    s.pitch = pitch
+    s.zoom = 1.0
+    s.preset = .Some(p)
+}
+
+priv fn queue_frame(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if s.frame_queued || s.load != Load.Ready || s.size.width < 1.0 { return }
+    s.frame_queued = true
+    cmds.raf(REQ_FRAME)
+}
+
+priv fn init(mut s: State, mut cmds: web.Cmds<Msg>) {
+    cmds.observe_resize(REQ_SIZE, CANVAS)
+    cmds.fetch_get(REQ_STL, s.url)
+}
+
+/// Returns whether the DOM needs a redraw; canvas-only changes queue a frame instead.
+priv fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -> bool {
+    match msg {
+        .Down => {
+            let p = web.PointerEvent.parse(ev.value)
+            s.dragging = true
+            s.last_x = p.client_x
+            s.last_y = p.client_y
+            cmds.pointer_capture_sel(CANVAS, p.pointer_id, true)
+            false
+        }
+        .Move => {
+            if !s.dragging { return false }
+            let p = web.PointerEvent.parse(ev.value)
+            // Dragging moves the surface under the pointer, so the camera goes the other way.
+            s.yaw = s.yaw - (p.client_x - s.last_x) * 0.01
+            s.pitch = std.f64.clamp(s.pitch + (p.client_y - s.last_y) * 0.01, -1.5707963, 1.5707963)
+            s.last_x = p.client_x
+            s.last_y = p.client_y
+            let had_preset = s.preset is .Some(_)
+            s.preset = .None
+            queue_frame(mut s, mut cmds)
+            had_preset
+        }
+        .Up => {
+            s.dragging = false
+            false
+        }
+        .Preset(p) => {
+            apply_preset(mut s, p)
+            queue_frame(mut s, mut cmds)
+            true
+        }
+        .ZoomIn => {
+            s.zoom = std.f64.min(s.zoom * 1.25, 8.0)
+            queue_frame(mut s, mut cmds)
+            false
+        }
+        .ZoomOut => {
+            s.zoom = std.f64.max(s.zoom / 1.25, 0.5)
+            queue_frame(mut s, mut cmds)
+            false
+        }
+    }
+}
+
+priv fn on_host(mut s: State, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
+    match ev {
+        .Resize(_, size) => {
+            s.size = size
+            queue_frame(mut s, mut cmds)
+            false
+        }
+        .FetchOk(_, reply) => {
+            let tris = parse_stl(reply.body)
+            s.load = if reply.status == 200u32 && !tris.is_empty() { Load.Ready } else { Load.Failed }
+            s.mesh = Mesh.build(move tris)
+            queue_frame(mut s, mut cmds)
+            true
+        }
+        .FetchErr(_, _) => {
+            s.load = Load.Failed
+            true
+        }
+        .Frame(_, _) => {
+            s.frame_queued = false
+            cmds.gpu_owned(CANVAS, render(mut s))
+            false
+        }
+        .GpuContextLost(_, lost) => {
+            s.program_ready = false
+            if !lost { queue_frame(mut s, mut cmds) }
+            false
+        }
+        _ => false,
+    }
+}
+
+priv fn push_vertex(mut out: std.bytes.Bytes, p: Vec3, n: Vec3) {
+    let vals: [f64; 6] = [p.x, p.y, p.z, n.x, n.y, n.z]
+    for i in 0u64..6u64 { out.push_u32_le(std.f32.to_bits(vals[i].to_f32())) }
+}
+
+priv fn set_vec3(mut g: web.GpuBuf, name: str, v: Vec3) {
+    g.uniform_3f(name, v.x.to_f32(), v.y.to_f32(), v.z.to_f32())
+}
+
+priv fn render(mut s: State) -> Vec<u8> {
+    // Parts lie along Z. Yaw turns the camera around the part and pitch lifts it toward the +Z end.
+    let (sy, cy) = std.f64.sin_cos(s.yaw)
+    let (sp, cp) = std.f64.sin_cos(s.pitch)
+    let eye = Vec3 { x: cy * cp, y: sy * cp, z: sp }
+    let side = Vec3 { x: -sy, y: cy, z: 0.0 }
+    let along = cross(eye, side)
+
+    let tris = s.mesh.back_to_front(eye)
+    let verts = std.bytes.Bytes.with_capacity(tris.len() * 72u64)
+    for i in 0u64..tris.len() {
+        let t = tris[i]
+        push_vertex(mut verts, t.a, t.n)
+        push_vertex(mut verts, t.b, t.n)
+        push_vertex(mut verts, t.c, t.n)
+    }
+
+    let g = web.GpuBuf.new()
+    // The context has no MSAA, so draw at 2x or more and let the browser scale down.
+    g.resize(s.size.width.to_f32(), s.size.height.to_f32(), std.f64.max(s.size.dpr, 2.0).to_f32())
+    if !s.program_ready {
+        g.create_program(PROGRAM, VERT_GLSL, FRAG_GLSL)
+        s.program_ready = true
+    }
+    g.clear_color(0.937f32, 0.957f32, 0.945f32, 1.0f32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    g.use_program(PROGRAM)
+    // Screen X is the part's long axis so that shanks lie flat, as they do in the 2D drawing.
+    set_vec3(mut g, "u_right", along)
+    set_vec3(mut g, "u_up", Vec3 { x: -side.x, y: -side.y, z: -side.z })
+    set_vec3(mut g, "u_eye", eye)
+    set_vec3(mut g, "u_center", s.mesh.center)
+    set_vec3(mut g, "u_color", s.color)
+    let fit = 0.88 * s.zoom / s.mesh.radius
+    let aspect = s.size.width / std.f64.max(s.size.height, 1.0)
+    g.uniform_2f("u_scale", (fit / std.f64.max(aspect, 1.0)).to_f32(), (fit * std.f64.min(aspect, 1.0)).to_f32())
+    g.create_buffer(VERTICES, verts.view_of(), true)
+    g.bind_attrib(VERTICES, 0u32, 3u32, FLOATS_PER_VERTEX * 4u32, 0u32)
+    g.bind_attrib(VERTICES, 1u32, 3u32, FLOATS_PER_VERTEX * 4u32, 12u32)
+    g.draw_arrays(web.GPU_TRIANGLES, 0u32, (tris.len() * 3u64).to_u32())
+    g.to_vec()
+}
+
+priv fn preset_button(s: State, p: ViewPreset, label: str, mut v: web.View<Msg>) {
+    let active = s.preset is .Some(cur) && cur == p
+    v.button { v =>
+        v.type_attr("button")
+        v.class(if active { "cad3d-btn is-active" } else { "cad3d-btn" })
+        v.attr("aria-pressed", if active { "true" } else { "false" })
+        v.on_click(.Preset(p))
+        v.text(label)
+    }
+}
+
+priv fn draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("cad3d-stage")
+        v.canvas { v =>
+            v.id("cad3d-canvas")
+            v.class("cad3d-canvas")
+            v.attr("role", "img")
+            v.aria_label("Interactive 3D model")
+            v.on_pointer_down(.Down)
+            v.on_pointer_move(.Move)
+            v.on_pointer_up(.Up)
+            v.on_pointer_cancel(.Up)
+        }
+        v.div { v =>
+            v.class("cad3d-bar")
+            v.div { v =>
+                v.class("cad3d-btns")
+                preset_button(s, .Iso, "Angled", mut v)
+                preset_button(s, .Side, "Side", mut v)
+                preset_button(s, .End, "End", mut v)
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("cad3d-btn")
+                    v.aria_label("Zoom out")
+                    v.on_click(.ZoomOut)
+                    v.text("−")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("cad3d-btn")
+                    v.aria_label("Zoom in")
+                    v.on_click(.ZoomIn)
+                    v.text("+")
+                }
+            }
+            v.span { v =>
+                v.class("cad3d-hint")
+                v.attr("role", "status")
+                v.text(match s.load {
+                    .Loading => "Loading model…",
+                    .Ready => "Drag to rotate",
+                    .Failed => "The 3D model could not be loaded.",
+                })
+            }
+        }
+    }
+}
+
+@export("bw_open")
+pub fn bw_open(init_bytes: [u8]) -> u64 {
+    std.hot.box_new(web.IslandHost.new<State, Msg>(State.new(std.text.from_utf8_lossy(init_bytes))))
+}
+
+@export("bw_close")
+pub fn bw_close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<web.IslandHost<State, Msg>>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("bw_mount")
+pub fn bw_mount(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.mount_with(init, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_event")
+pub fn bw_event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.dispatch(slot, std.text.from_utf8_lossy(payload), on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_notify")
+pub fn bw_notify(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    h.cmds.clear()
+    let ev = web.HostEvent.decode(kind, req_id, std.text.from_utf8_lossy(payload))
+    let dirty = on_host(mut h.state, ev, mut h.cmds)
+    let n = h.settle(dirty, on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_flush")
+pub fn bw_flush(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0u32 }
+    let n = h.flush(mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+/// Never called with this flag: it only keeps the exports above reachable for the linker.
+@export("bw_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x4257_4f50u32 {
+        let empty: [u8; 1] = ['0']
+        let scratch: [u8; 64] = [0u8; 64]
+        let h = bw_open(empty)
+        let _ = bw_mount(h, mut scratch)
+        let _ = bw_event(h, 0u32, empty, mut scratch)
+        let _ = bw_notify(h, 0u32, 0u32, empty, mut scratch)
+        let _ = bw_flush(h, mut scratch)
+        let _ = bw_close(h)
+    }
+    0x4257_4f50u32
+}

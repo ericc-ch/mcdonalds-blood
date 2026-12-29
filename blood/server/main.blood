@@ -1,7 +1,7 @@
-/// High-speed native Blood HTTP server for 1,000,000 SKUs:
+/// Native Blood HTTP server for 1,000,000 SKUs:
 /// - Compiled zero-allocation `http.Router` (`match_bytes`)
 /// - Pre-rendered & pre-gzipped RAM cache (decoupled PPR-style shells served even for logged-in/active-cart shoppers)
-/// - Sub-millisecond 1M-SKU SoA search/facets + live `/api/suggest` typeahead + live `?mode=db` `bsqlite` SQL comparison
+/// - 1M-SKU SoA search/facets + live `/api/suggest` typeahead + live `?mode=db` `bsqlite` SQL comparison
 /// - Real Argon2id + CSPRNG authentication (`/register`, `/login`, `/logout`, `/account`) with guest cart merge & CSRF checks
 namespace server
 
@@ -43,7 +43,6 @@ struct RequestContext {
     sec_fetch_site: str
     if_none_match: str
     is_https: bool
-    is_partial: bool
     is_cart_ajax: bool
     accepts_gzip: bool
     no_cache: bool
@@ -89,6 +88,16 @@ const ROUTE_SKU_IMG: u32 = 22u32
 const ROUTE_CAD: u32 = 23u32
 const ROUTE_STOCK: u32 = 24u32
 
+/// Browsers revalidate quickly, the CDN holds pages for five minutes.
+const SHELL_CACHE_CONTROL: str = "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
+/// CSS, JS and WASM have fixed URLs, so browsers must notice a deploy soon.
+const CODE_CACHE_CONTROL: str = "public, max-age=300"
+const GENERATED_CACHE_CONTROL: str = "public, max-age=31536000, immutable"
+const SVG_CSP: str = "default-src 'none'; style-src 'unsafe-inline'"
+
+/// Largest page number worth parsing: the whole catalog at 60 rows per page.
+const MAX_PAGE: u32 = 16667u32
+
 priv fn add_route(mut b: http.RouterBuilder, mut ids: Vec<u32>, method: http.Method, pattern: str, logical_id: u32) fails { http.RouteConflict } {
     let reg_id = ids.len().to_u32()
     b.add(method, pattern, reg_id)?
@@ -131,6 +140,8 @@ priv fn build_router() -> (http.Router, Vec<u32>) fails { http.RouteConflict } {
     add_read_route(mut b, mut ids, "/img/sku/{file}", ROUTE_SKU_IMG)?
     add_read_route(mut b, mut ids, "/catalog.css", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/nav.js", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/js/{name}", ROUTE_STATIC)?
+    add_read_route(mut b, mut ids, "/cad3d.wasm", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/favicon.svg", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/robots.txt", ROUTE_STATIC)?
     add_read_route(mut b, mut ids, "/sitemap.xml", ROUTE_STATIC)?
@@ -210,13 +221,6 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str) 
         title: "McMaster-Blood Industrial Supply — 1,000,000 In-Stock Engineering Parts",
         description: "Fast industrial hardware catalog.",
         canonical_path: "/",
-        css_url: "/catalog.css",
-        js_url: "/nav.js",
-        search_q: "",
-        cart_count: 0u32,
-        active_nav: "catalog",
-        user_name: "",
-        shell_cached: true,
     }
     partials.insert("/", make_cached_page(catalog.render_partial_main(home_meta, { mut v => catalog.draw_home_main(idx, mut v) }), 6u8))
 
@@ -230,13 +234,6 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str) 
             title: "${cat.name} — McMaster-Blood",
             description: cat.summary.clone(),
             canonical_path: "/c/${slug}",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: 0u32,
-            active_nav: "catalog",
-            user_name: "",
-            shell_cached: true,
         }
         partials.insert("/c/${slug}", make_cached_page(catalog.render_partial_main(cat_meta, { mut v => catalog.draw_category_hub_main(idx, cat, mut v) }), 6u8))
     }
@@ -254,13 +251,6 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str) 
             title: "${sub.name} — ${cat.name} — McMaster-Blood",
             description: sub.tagline.clone(),
             canonical_path: canon.clone(),
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: 0u32,
-            active_nav: "catalog",
-            user_name: "",
-            shell_cached: true,
         }
         let full_doc = catalog.build_document(meta.clone(), { mut v => catalog.draw_subcategory_main(idx, cat, sub, fq, res, mut v) })
         let full_raw = str_to_vec_u8(full_doc.render())
@@ -269,11 +259,18 @@ priv fn preload_static_and_warm_cache(idx: catalog.CatalogIndex, site_dir: str) 
         partials.insert(canon, make_cached_page(part_html, 6u8))
     }
 
-    if load_file_bytes("${site_dir}/catalog.css") is .Some(bs) {
-        assets.insert("/catalog.css", make_static_asset("text/css; charset=utf-8", "public, max-age=3600, stale-while-revalidate=86400", move bs, true))
-    }
-    if load_file_bytes("${site_dir}/nav.js") is .Some(bs) {
-        assets.insert("/nav.js", make_static_asset("application/javascript; charset=utf-8", "public, max-age=3600, stale-while-revalidate=86400", move bs, true))
+    let code: Vec<(str, str)> = [
+        ("/catalog.css", "text/css; charset=utf-8"),
+        ("/nav.js", "application/javascript; charset=utf-8"),
+        ("/js/blood-dom.min.js", "application/javascript; charset=utf-8"),
+        ("/js/blood-gpu.min.js", "application/javascript; charset=utf-8"),
+        ("/cad3d.wasm", "application/wasm"),
+    ]
+    for i in 0u64..code.len() {
+        let (url, mime) = code[i]
+        if load_file_bytes("${site_dir}${url}") is .Some(bs) {
+            assets.insert(url.clone(), make_static_asset(mime, CODE_CACHE_CONTROL, move bs, true))
+        }
     }
     if load_file_bytes("${site_dir}/favicon.svg") is .Some(bs) {
         assets.insert("/favicon.svg", make_static_asset("image/svg+xml", "public, max-age=86400", move bs, true))
@@ -346,10 +343,13 @@ priv fn is_csrf_safe(ctx: RequestContext) -> bool {
     orig_host == req_host
 }
 
+priv fn etag_matches(if_none_match: str, etag: str) -> bool {
+    if_none_match == "*" || std.text.contains(if_none_match, etag)
+}
+
 struct PrecompressedMeta {
     content_type: str
     cache_control: str
-    vary_header: str
     etag: str
     timing_name: str
     if_none_match: str
@@ -361,30 +361,65 @@ priv fn serve_precompressed(
     raw: Vec<u8>,
     gzip: Vec<u8>,
     meta: PrecompressedMeta,
-    cookies: [str],
 ) -> http.Response {
-    if meta.etag != "" && meta.if_none_match != "" && (meta.if_none_match == "*" || std.text.contains(meta.if_none_match, meta.etag)) {
-        let r304 = http.Response.empty(304u16)
+    if etag_matches(meta.if_none_match, meta.etag) {
+        return http.Response.empty(304u16)
             .with_header("ETag", meta.etag)
             .with_header("Cache-Control", meta.cache_control)
-            .with_header("Vary", meta.vary_header)
+            .with_header("Vary", "Accept-Encoding")
             .with_header("Server-Timing", "${meta.timing_name}-304;dur=${format_dur_ms(meta.dur_us)}")
-        return with_cookies(move r304, cookies)
     }
     let use_gz = meta.accepts_gzip && !gzip.is_empty()
     let body = if use_gz { gzip.clone() } else { raw.clone() }
     let r = http.Response.bytes(200u16, move body)
         .with_content_type(meta.content_type)
         .with_header("Cache-Control", meta.cache_control)
-        .with_header("Vary", meta.vary_header)
+        .with_header("Vary", "Accept-Encoding")
         .with_header("Server-Timing", "${meta.timing_name};dur=${format_dur_ms(meta.dur_us)}")
-    if meta.etag != "" {
-        r = r.with_header("ETag", meta.etag)
+        .with_header("ETag", meta.etag)
+    if use_gz { r.with_header("Content-Encoding", "gzip") } else { r }
+}
+
+/// Serves a catalog page shared by all visitors, from RAM.
+priv fn serve_shell(raw: Vec<u8>, gzip: Vec<u8>, etag: str, timing_name: str, ctx: RequestContext, t0: u64) -> http.Response {
+    serve_precompressed(raw, gzip, PrecompressedMeta {
+        content_type: "text/html; charset=utf-8",
+        cache_control: SHELL_CACHE_CONTROL,
+        etag: etag.clone(),
+        timing_name: timing_name.clone(),
+        if_none_match: ctx.if_none_match.clone(),
+        accepts_gzip: ctx.accepts_gzip,
+        dur_us: (std.perf.now_ns() - t0) / 1000u64,
+    })
+}
+
+/// Serves a file generated from a SKU. The same part number always produces the same bytes.
+priv fn serve_generated(
+    mut scratch: std.compress.deflate.CompressScratch,
+    body: str,
+    content_type: str,
+    timing_name: str,
+    ctx: RequestContext,
+    t0: u64,
+) -> http.Response {
+    let raw = str_to_vec_u8(body)
+    let etag = compute_etag(raw)
+    let gz: Vec<u8> = if ctx.accepts_gzip && !etag_matches(ctx.if_none_match, etag) {
+        let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 4u64)
+        let _ = std.compress.gzip.compress_level_with_scratch_into(raw, 1u8, mut scratch, mut out)
+        out
+    } else {
+        []
     }
-    if use_gz {
-        r = r.with_header("Content-Encoding", "gzip")
-    }
-    with_cookies(move r, cookies)
+    serve_precompressed(raw, gz, PrecompressedMeta {
+        content_type: content_type.clone(),
+        cache_control: GENERATED_CACHE_CONTROL,
+        etag: etag,
+        timing_name: timing_name.clone(),
+        if_none_match: ctx.if_none_match.clone(),
+        accepts_gzip: ctx.accepts_gzip,
+        dur_us: (std.perf.now_ns() - t0) / 1000u64,
+    })
 }
 
 priv fn html_response(
@@ -441,7 +476,7 @@ priv fn parse_filter_query(params: [(str, str)], cat_slug: str, sub_slug: str) -
     fq.in_stock_only = form_str(params, "stock") == "1"
     let s = form_str(params, "sort")
     fq.sort = if s != "" { s } else { "default" }
-    fq.page = parse_u32_or(form_str(params, "page"), 1u32)
+    fq.page = std.num.clamp(parse_u32_or(form_str(params, "page"), 1u32), 1u32, MAX_PAGE)
     fq
 }
 
@@ -505,6 +540,15 @@ priv fn extract_param(path_bytes: [u8], span: http.ParamSpan) -> str {
     web.percent_decode(std.text.from_utf8_lossy(path_bytes[off..end]), false)
 }
 
+priv fn render_html(meta: catalog.PageMeta, is_partial: bool, body_fn: (mut web.View<web.NoMsg>) -> () from { body_fn }) -> str {
+    if is_partial {
+        catalog.render_partial_main(meta, body_fn)
+    } else {
+        let doc = catalog.build_document(meta, body_fn)
+        doc.render()
+    }
+}
+
 priv fn render_page(
     mut scratch: std.compress.deflate.CompressScratch,
     meta: catalog.PageMeta,
@@ -516,12 +560,7 @@ priv fn render_page(
     status: u16,
     body_fn: (mut web.View<web.NoMsg>) -> () from { body_fn },
 ) -> http.Response {
-    let html = if is_partial {
-        catalog.render_partial_main(meta, body_fn)
-    } else {
-        let doc = catalog.build_document(meta, body_fn)
-        doc.render()
-    }
+    let html = render_html(meta, is_partial, body_fn)
     html_response(mut scratch, status, move html, timing_name, accepts_gzip, cookies, (std.perf.now_ns() - t0) / 1000u64)
 }
 
@@ -547,17 +586,7 @@ priv fn cache_and_serve_dynamic(
         if h.dyn_cache.len() >= 256u64 {
             h.dyn_cache.clear()
         }
-        let pm = PrecompressedMeta {
-            content_type: "text/html; charset=utf-8",
-            cache_control: "public, max-age=30, s-maxage=300, stale-while-revalidate=600",
-            vary_header: "Accept-Encoding, X-Partial",
-            etag: etag.clone(),
-            timing_name: timing_name.clone(),
-            if_none_match: ctx.if_none_match.clone(),
-            accepts_gzip: ctx.accepts_gzip,
-            dur_us: (std.perf.now_ns() - t0) / 1000u64,
-        }
-        let resp = serve_precompressed(raw, gz, pm, [])
+        let resp = serve_shell(raw, gz, etag, timing_name, ctx, t0)
         h.dyn_cache.insert(cache_key.clone(), CachedPage { etag: etag, raw: raw, gzip: gz })
         return resp
     }
@@ -593,14 +622,12 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 PrecompressedMeta {
                     content_type: asset.content_type,
                     cache_control: asset.cache_control,
-                    vary_header: "Accept-Encoding",
                     etag: asset.etag,
                     timing_name: "static-ram",
                     if_none_match: ctx.if_none_match.clone(),
                     accepts_gzip: ctx.accepts_gzip,
                     dur_us: (std.perf.now_ns() - t0) / 1000u64,
                 },
-                [],
             )
         }
         return http.Response.text(404u16, "Asset not found")
@@ -653,35 +680,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             let s = h.idx.get_sku(sku_i)
             let sub = h.idx.subs[s.sub_idx.to_u64()]
             let svg = catalog.generate_sku_svg(s, sub)
-            let raw = str_to_vec_u8(svg)
-            let etag = compute_etag(raw)
-            let cc = "public, max-age=31536000, immutable"
-            let dur_us = (std.perf.now_ns() - t0) / 1000u64
-            if ctx.if_none_match != "" && (ctx.if_none_match == "*" || std.text.contains(ctx.if_none_match, etag)) {
-                return http.Response.empty(304u16)
-                    .with_header("ETag", etag)
-                    .with_header("Cache-Control", cc)
-                    .with_header("Vary", "Accept-Encoding")
-                    .with_header("Server-Timing", "sku-svg-304;dur=${format_dur_ms(dur_us)}")
-            }
-            let gz: Vec<u8> = if ctx.accepts_gzip && raw.len() >= 512u64 {
-                let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 3u64)
-                let _ = std.compress.gzip.compress_level_with_scratch_into(raw, 1u8, mut h.gzip_scratch, mut out)
-                out
-            } else {
-                []
-            }
-            let r = serve_precompressed(raw, gz, PrecompressedMeta {
-                content_type: "image/svg+xml; charset=utf-8",
-                cache_control: cc,
-                vary_header: "Accept-Encoding",
-                etag: etag,
-                timing_name: "sku-svg",
-                if_none_match: "",
-                accepts_gzip: ctx.accepts_gzip,
-                dur_us: (std.perf.now_ns() - t0) / 1000u64,
-            }, [])
-            return r.with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+            return serve_generated(mut h.gzip_scratch, svg, "image/svg+xml; charset=utf-8", "sku-svg", ctx, t0)
+                .with_header("Content-Security-Policy", SVG_CSP)
         }
         return http.Response.text(404u16, "SKU drawing not found")
     }
@@ -708,39 +708,9 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 } else {
                     (catalog.generate_sku_svg(s, sub), "image/svg+xml; charset=utf-8", "${s.part_number}-drawing.svg")
                 }
-                let raw = str_to_vec_u8(payload)
-                let etag = compute_etag(raw)
-                let cc = "public, max-age=31536000, immutable"
-                let dur_us = (std.perf.now_ns() - t0) / 1000u64
-                if ctx.if_none_match != "" && (ctx.if_none_match == "*" || std.text.contains(ctx.if_none_match, etag)) {
-                    return http.Response.empty(304u16)
-                        .with_header("ETag", etag)
-                        .with_header("Cache-Control", cc)
-                        .with_header("Vary", "Accept-Encoding")
-                        .with_header("Server-Timing", "cad-${ext}-304;dur=${format_dur_ms(dur_us)}")
-                }
-                let gz: Vec<u8> = if ctx.accepts_gzip && raw.len() >= 512u64 {
-                    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 4u64)
-                    let _ = std.compress.gzip.compress_level_with_scratch_into(raw, 1u8, mut h.gzip_scratch, mut out)
-                    out
-                } else {
-                    []
-                }
-                let r = serve_precompressed(raw, gz, PrecompressedMeta {
-                    content_type: mime,
-                    cache_control: cc,
-                    vary_header: "Accept-Encoding",
-                    etag: etag,
-                    timing_name: "cad-${ext}",
-                    if_none_match: "",
-                    accepts_gzip: ctx.accepts_gzip,
-                    dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                }, [])
-                let r2 = r.with_header("Content-Disposition", "attachment; filename=\"${dl_name}\"")
-                if ext == "svg" {
-                    return r2.with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-                }
-                return r2
+                let r = serve_generated(mut h.gzip_scratch, payload, mime, "cad-${ext}", ctx, t0)
+                    .with_header("Content-Disposition", "attachment; filename=\"${dl_name}\"")
+                return if ext == "svg" { r.with_header("Content-Security-Policy", SVG_CSP) } else { r }
             }
         }
         return http.Response.text(404u16, "CAD file not found")
@@ -752,31 +722,22 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     }
 
     let params: Vec<(str, str)> = if ctx.query != "" { http.Form.parse(ctx.query) } else { [] }
-    let is_partial = ctx.is_partial || (!params.is_empty() && form_str(params, "partial") == "1")
+    // The query string alone selects a partial. A request header would not be part of the CDN cache key,
+    // so one request could replace a cached page with a fragment for everyone.
+    let is_partial = !params.is_empty() && form_str(params, "partial") == "1"
     let no_cache = ctx.no_cache || (!params.is_empty() && form_str(params, "nocache") == "1")
     let db_mode = !params.is_empty() && form_str(params, "mode") == "db"
-
-    let catalog_cc = "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
-    let html_vary = "Accept-Encoding, X-Partial"
 
     // Cookie-free CDN-cacheable fast path for decoupled PPR-style catalog shells (works EVEN for logged-in / active-cart shoppers!)
     if !no_cache && !db_mode {
         if route_id == ROUTE_HOME {
             if is_partial {
                 if h.partials.lookup_str("/") is .Some(pg) {
-                    return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                        content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                        etag: pg.etag, timing_name: "ssg-partial-ram", if_none_match: ctx.if_none_match.clone(),
-                        accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                    }, [])
+                    return serve_shell(pg.raw, pg.gzip, pg.etag, "ssg-partial-ram", ctx, t0)
                 }
             } else {
                 if h.assets.lookup_str("/") is .Some(asset) {
-                    return serve_precompressed(asset.raw, asset.gzip, PrecompressedMeta {
-                        content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                        etag: asset.etag, timing_name: "ssg-ram", if_none_match: ctx.if_none_match.clone(),
-                        accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                    }, [])
+                    return serve_shell(asset.raw, asset.gzip, asset.etag, "ssg-ram", ctx, t0)
                 }
             }
         }
@@ -786,19 +747,11 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 let canon = "/c/${h.idx.cats[cat_id.to_u64()].slug}"
                 if is_partial {
                     if h.partials.lookup_str(canon) is .Some(pg) {
-                        return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                            content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                            etag: pg.etag, timing_name: "ssg-partial-ram", if_none_match: ctx.if_none_match.clone(),
-                            accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                        }, [])
+                        return serve_shell(pg.raw, pg.gzip, pg.etag, "ssg-partial-ram", ctx, t0)
                     }
                 } else {
                     if h.assets.lookup_str(canon) is .Some(asset) {
-                        return serve_precompressed(asset.raw, asset.gzip, PrecompressedMeta {
-                            content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                            etag: asset.etag, timing_name: "ssg-ram", if_none_match: ctx.if_none_match.clone(),
-                            accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                        }, [])
+                        return serve_shell(asset.raw, asset.gzip, asset.etag, "ssg-ram", ctx, t0)
                     }
                 }
             }
@@ -811,19 +764,11 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     let canon = "/c/${h.idx.cats[cat_id.to_u64()].slug}/${h.idx.subs[sub_id.to_u64()].slug}"
                     if is_partial {
                         if h.partials.lookup_str(canon) is .Some(pg) {
-                            return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                                content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                                etag: pg.etag, timing_name: "sub-partial-ram", if_none_match: ctx.if_none_match.clone(),
-                                accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                            }, [])
+                            return serve_shell(pg.raw, pg.gzip, pg.etag, "sub-partial-ram", ctx, t0)
                         }
                     } else {
                         if h.assets.lookup_str(canon) is .Some(asset) {
-                            return serve_precompressed(asset.raw, asset.gzip, PrecompressedMeta {
-                                content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                                etag: asset.etag, timing_name: "sub-ram", if_none_match: ctx.if_none_match.clone(),
-                                accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                            }, [])
+                            return serve_shell(asset.raw, asset.gzip, asset.etag, "sub-ram", ctx, t0)
                         }
                     }
                 }
@@ -834,7 +779,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
     // Resolve guest cookie (`mc_sid`) and authenticated account (`mc_auth`).
     // NEVER mint `mc_sid` on GET/HEAD — only lazily on state-changing anonymous cart/checkout POSTs so all catalog GETs stay CDN-cacheable!
     let out_cookies: Vec<str> = []
-    let guest_sid = ctx.sid_cookie.clone()
+    // Accounts use `u_{id}` in the same column, so only accept ids shaped like the ones we mint for guests.
+    let guest_sid = if std.text.starts_with(ctx.sid_cookie, "g_") { ctx.sid_cookie.clone() } else { "" }
     let auth_user: Option<catalog.UserAccount> = if ctx.auth_cookie != "" {
         lookup_auth_session(mut h.db, ctx.auth_cookie)
     } else {
@@ -885,20 +831,11 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: "McMaster-Blood Industrial Supply — 1,000,000 In-Stock Engineering Parts",
             description: "Fast industrial hardware catalog.",
             canonical_path: "/",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
             cart_count: cart_cnt,
-            active_nav: "catalog",
             user_name: user_name,
             shell_cached: false,
         }
-        let html = if is_partial {
-            catalog.render_partial_main(meta, { mut v => catalog.draw_home_main(h.idx, mut v) })
-        } else {
-            let doc = catalog.build_document(meta, { mut v => catalog.draw_home_main(h.idx, mut v) })
-            doc.render()
-        }
+        let html = render_html(meta, is_partial, { mut v => catalog.draw_home_main(h.idx, mut v) })
         return html_response(mut h.gzip_scratch, 200u16, move html, "blood", ctx.accepts_gzip, out_cookies, (std.perf.now_ns() - t0) / 1000u64)
     }
 
@@ -910,20 +847,11 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "${cat.name} — McMaster-Blood",
                 description: cat.summary.clone(),
                 canonical_path: "/c/${cat.slug}",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
                 cart_count: cart_cnt,
-                active_nav: "catalog",
                 user_name: user_name,
                 shell_cached: false,
             }
-            let html = if is_partial {
-                catalog.render_partial_main(meta, { mut v => catalog.draw_category_hub_main(h.idx, cat, mut v) })
-            } else {
-                let doc = catalog.build_document(meta, { mut v => catalog.draw_category_hub_main(h.idx, cat, mut v) })
-                doc.render()
-            }
+            let html = render_html(meta, is_partial, { mut v => catalog.draw_category_hub_main(h.idx, cat, mut v) })
             return html_response(mut h.gzip_scratch, 200u16, move html, "blood", ctx.accepts_gzip, out_cookies, (std.perf.now_ns() - t0) / 1000u64)
         }
     }
@@ -937,29 +865,6 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 let sub = h.idx.subs[sub_id.to_u64()]
                 let canon = "/c/${cat.slug}/${sub.slug}"
                 let fq = parse_filter_query(params, cat_slug, sub_slug)
-                let is_default_view = fq.q == "" && fq.system == "" && fq.material == "" && fq.size == "" && fq.spec_a == "" && fq.finish == "" && !fq.in_stock_only && (fq.sort == "" || fq.sort == "default") && fq.page <= 1u32
-
-                // Instant cookie-free CDN-cacheable pre-gzipped RAM serve for default subcategory views (even when logged in / cart > 0!)
-                if is_default_view && !no_cache && !db_mode {
-                    if is_partial {
-                        if h.partials.lookup_str(canon) is .Some(pg) {
-                            return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                                content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                                etag: pg.etag, timing_name: "sub-partial-ram", if_none_match: ctx.if_none_match.clone(),
-                                accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                            }, [])
-                        }
-                    } else {
-                        if h.assets.lookup_str(canon) is .Some(asset) {
-                            return serve_precompressed(asset.raw, asset.gzip, PrecompressedMeta {
-                                content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                                etag: asset.etag, timing_name: "sub-ram", if_none_match: ctx.if_none_match.clone(),
-                                accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                            }, [])
-                        }
-                    }
-                }
-
                 // Live 1,000,000-row bsqlite SQL comparison mode (`?mode=db`)
                 if db_mode {
                     let (db_total, db_skus) = query_sub_page_sql(mut h.db, sub.idx, fq.sort, fq.page)
@@ -978,31 +883,18 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                         title: "${sub.name} — ${cat.name} — McMaster-Blood",
                         description: sub.tagline.clone(),
                         canonical_path: canon,
-                        css_url: "/catalog.css",
-                        js_url: "/nav.js",
-                        search_q: fq.q.clone(),
                         cart_count: cart_cnt,
-                        active_nav: "catalog",
                         user_name: user_name,
                         shell_cached: false,
                     }
-                    let html = if is_partial {
-                        catalog.render_partial_main(meta, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, db_res, mut v) })
-                    } else {
-                        let doc = catalog.build_document(meta, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, db_res, mut v) })
-                        doc.render()
-                    }
+                    let html = render_html(meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, db_res, mut v) })
                     return html_response(mut h.gzip_scratch, 200u16, move html, "bsqlite-1m", ctx.accepts_gzip, [], (std.perf.now_ns() - t0) / 1000u64)
                 }
 
                 let ckey = if is_partial { "P:${canon}?${ctx.query}" } else { "F:${canon}?${ctx.query}" }
                 if !no_cache {
                     if h.dyn_cache.lookup_str(ckey) is .Some(pg) {
-                        return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                            content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                            etag: pg.etag, timing_name: "cache-ram", if_none_match: ctx.if_none_match.clone(),
-                            accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                        }, [])
+                        return serve_shell(pg.raw, pg.gzip, pg.etag, "cache-ram", ctx, t0)
                     }
                 }
 
@@ -1011,20 +903,9 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     title: "${sub.name} — ${cat.name} — McMaster-Blood",
                     description: sub.tagline.clone(),
                     canonical_path: canon,
-                    css_url: "/catalog.css",
-                    js_url: "/nav.js",
                     search_q: fq.q.clone(),
-                    cart_count: 0u32,
-                    active_nav: "catalog",
-                    user_name: "",
-                    shell_cached: true,
                 }
-                let html = if is_partial {
-                    catalog.render_partial_main(meta, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, res, mut v) })
-                } else {
-                    let doc = catalog.build_document(meta, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, res, mut v) })
-                    doc.render()
-                }
+                let html = render_html(meta, is_partial, { mut v => catalog.draw_subcategory_main(h.idx, cat, sub, fq, res, mut v) })
                 return cache_and_serve_dynamic(mut h, ckey, move html, "blood-1m", ctx, t0, !no_cache)
             }
         }
@@ -1034,11 +915,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         let ckey = if is_partial { "P:/s?${ctx.query}" } else { "F:/s?${ctx.query}" }
         if !no_cache {
             if h.dyn_cache.lookup_str(ckey) is .Some(pg) {
-                return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                    content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                    etag: pg.etag, timing_name: "cache-ram", if_none_match: ctx.if_none_match.clone(),
-                    accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                }, [])
+                return serve_shell(pg.raw, pg.gzip, pg.etag, "cache-ram", ctx, t0)
             }
         }
         let fq = parse_filter_query(params, "", "")
@@ -1048,20 +925,9 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: title,
             description: "Unit-aware and part-number industrial search across 1,000,000 SKUs.",
             canonical_path: "/s",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
             search_q: fq.q.clone(),
-            cart_count: 0u32,
-            active_nav: "catalog",
-            user_name: "",
-            shell_cached: true,
         }
-        let html = if is_partial {
-            catalog.render_partial_main(meta, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
-        } else {
-            let doc = catalog.build_document(meta, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
-            doc.render()
-        }
+        let html = render_html(meta, is_partial, { mut v => catalog.draw_search_main(h.idx, fq, res, mut v) })
         return cache_and_serve_dynamic(mut h, ckey, move html, "blood-1m", ctx, t0, !no_cache)
     }
 
@@ -1075,20 +941,11 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     title: "${s.part_number} — ${s.title} — McMaster-Blood",
                     description: s.title.clone(),
                     canonical_path: "/p/${s.part_number}",
-                    css_url: "/catalog.css",
-                    js_url: "/nav.js",
-                    search_q: "",
                     cart_count: cart_cnt,
-                    active_nav: "catalog",
                     user_name: user_name,
                     shell_cached: false,
                 }
-                let html = if is_partial {
-                    catalog.render_partial_main(meta, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
-                } else {
-                    let doc = catalog.build_document(meta, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
-                    doc.render()
-                }
+                let html = render_html(meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
                 return html_response(mut h.gzip_scratch, 200u16, move html, "bsqlite-1m", ctx.accepts_gzip, [], (std.perf.now_ns() - t0) / 1000u64)
             }
         } else if h.idx.find_part(part) is .Some(sku_i) {
@@ -1096,11 +953,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             let ckey = if is_partial { "P:/p/${pno}" } else { "F:/p/${pno}" }
             if !no_cache {
                 if h.dyn_cache.lookup_str(ckey) is .Some(pg) {
-                    return serve_precompressed(pg.raw, pg.gzip, PrecompressedMeta {
-                        content_type: "text/html; charset=utf-8", cache_control: catalog_cc, vary_header: html_vary,
-                        etag: pg.etag, timing_name: "cache-ram", if_none_match: ctx.if_none_match.clone(),
-                        accepts_gzip: ctx.accepts_gzip, dur_us: (std.perf.now_ns() - t0) / 1000u64,
-                    }, [])
+                    return serve_shell(pg.raw, pg.gzip, pg.etag, "cache-ram", ctx, t0)
                 }
             }
             // Read live price & stock from bsqlite on PDP cold render so pricing is DB-backed!
@@ -1113,20 +966,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "${s.part_number} — ${s.title} — McMaster-Blood",
                 description: s.title.clone(),
                 canonical_path: "/p/${s.part_number}",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: 0u32,
-                active_nav: "catalog",
-                user_name: "",
-                shell_cached: true,
             }
-            let html = if is_partial {
-                catalog.render_partial_main(meta, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
-            } else {
-                let doc = catalog.build_document(meta, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
-                doc.render()
-            }
+            let html = render_html(meta, is_partial, { mut v => catalog.draw_pdp_main(h.idx, s, related, mut v) })
             return cache_and_serve_dynamic(mut h, ckey, move html, "bsqlite-pdp", ctx, t0, !no_cache)
         }
     }
@@ -1167,11 +1008,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "Create Account — McMaster-Blood",
                 description: "Register an engineering account.",
                 canonical_path: "/register",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: cart_cnt,
                 active_nav: "account",
+                cart_count: cart_cnt,
                 user_name: user_name,
                 shell_cached: false,
             }
@@ -1185,12 +1023,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: "Create Account — McMaster-Blood",
             description: "Register an engineering account.",
             canonical_path: "/register",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: cart_cnt,
             active_nav: "account",
-            user_name: "",
+            cart_count: cart_cnt,
             shell_cached: false,
         }
         return render_page(mut h.gzip_scratch, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_register_main("", empty_prefill.clone(), mut v) })
@@ -1219,11 +1053,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "Sign In — McMaster-Blood",
                 description: "Sign in to your engineering account.",
                 canonical_path: "/login",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: cart_cnt,
                 active_nav: "account",
+                cart_count: cart_cnt,
                 user_name: user_name,
                 shell_cached: false,
             }
@@ -1236,12 +1067,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: "Sign In — McMaster-Blood",
             description: "Sign in to your engineering account.",
             canonical_path: "/login",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: cart_cnt,
             active_nav: "account",
-            user_name: "",
+            cart_count: cart_cnt,
             shell_cached: false,
         }
         return render_page(mut h.gzip_scratch, meta, is_partial, "auth", ctx.accepts_gzip, out_cookies, t0, 200u16, { mut v => catalog.draw_login_main("", "", mut v) })
@@ -1263,11 +1090,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                     title: "${u.name} — Account — McMaster-Blood",
                     description: "Account profile, saved cart, and order history.",
                     canonical_path: "/account",
-                    css_url: "/catalog.css",
-                    js_url: "/nav.js",
-                    search_q: "",
-                    cart_count: cart_cnt,
                     active_nav: "account",
+                    cart_count: cart_cnt,
                     user_name: u.name.clone(),
                     shell_cached: false,
                 }
@@ -1314,11 +1138,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "Bulk Quick Order — McMaster-Blood",
                 description: "Import BOM or add part numbers in bulk.",
                 canonical_path: "/quick-order",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: new_cnt,
                 active_nav: "quick-order",
+                cart_count: new_cnt,
                 user_name: user_name,
                 shell_cached: false,
             }
@@ -1330,11 +1151,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "Bulk Quick Order — McMaster-Blood",
                 description: "Import BOM or add part numbers in bulk.",
                 canonical_path: "/quick-order",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: cart_cnt,
                 active_nav: "quick-order",
+                cart_count: cart_cnt,
                 user_name: user_name,
                 shell_cached: false,
             }
@@ -1379,11 +1197,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: "Current Order — McMaster-Blood",
             description: "Persistent cart and mock checkout.",
             canonical_path: "/cart",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: cart_cnt,
             active_nav: "cart",
+            cart_count: cart_cnt,
             user_name: user_name,
             shell_cached: false,
         }
@@ -1419,11 +1234,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
                 title: "Order ${ord.order_code} — McMaster-Blood",
                 description: "Order confirmation and packing slip.",
                 canonical_path: "/orders/${ord.order_code}",
-                css_url: "/catalog.css",
-                js_url: "/nav.js",
-                search_q: "",
-                cart_count: cart_cnt,
                 active_nav: "orders",
+                cart_count: cart_cnt,
                 user_name: user_name,
                 shell_cached: false,
             }
@@ -1437,11 +1249,8 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
             title: "Order History — McMaster-Blood",
             description: "Orders stored in bsqlite.",
             canonical_path: "/orders",
-            css_url: "/catalog.css",
-            js_url: "/nav.js",
-            search_q: "",
-            cart_count: cart_cnt,
             active_nav: "orders",
+            cart_count: cart_cnt,
             user_name: user_name,
             shell_cached: false,
         }
@@ -1454,11 +1263,7 @@ priv fn dispatch_request(mut h: CatalogServer, ctx: RequestContext) -> http.Resp
         title: "Not Found — McMaster-Blood",
         description: "Requested resource not found.",
         canonical_path: "",
-        css_url: "/catalog.css",
-        js_url: "/nav.js",
-        search_q: "",
         cart_count: cart_cnt,
-        active_nav: "catalog",
         user_name: user_name,
         shell_cached: false,
     }
@@ -1513,7 +1318,6 @@ layer CatalogConn(move state: std.sync.Mutex<CatalogServer>): http.ConnHandler n
             sec_fetch_site: http.header_str_opt(req, rx, "Sec-Fetch-Site") ?? "",
             if_none_match: http.header_str_opt(req, rx, "If-None-Match") ?? "",
             is_https: xfp == "https",
-            is_partial: http.header_str_opt(req, rx, "X-Partial").is_some(),
             is_cart_ajax: http.header_str_opt(req, rx, "X-Cart-Ajax").is_some(),
             accepts_gzip: std.text.contains(ae, "gzip"),
             no_cache: http.header_str_opt(req, rx, "X-No-Cache").is_some(),

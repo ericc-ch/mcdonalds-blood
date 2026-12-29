@@ -110,15 +110,41 @@ pub fn draw_cad_schematic(s: Sku, sub: Subcategory, mut v: web.View<web.NoMsg>) 
         v.div { v =>
             v.class("cad-box__bar")
             v.span { v => v.class("cad-box__tag"); v.text("Parametric Engineering Drawing · ${s.part_number}") }
-            v.span { v => v.class("cad-box__sys"); v.text("${s.system} · Unique Per-SKU Render") }
+            v.div { v =>
+                v.class("cad-tabs")
+                v.attr("role", "tablist")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("cad-tab is-active")
+                    v.attr("role", "tab")
+                    v.attr("aria-selected", "true")
+                    v.data("cad-tab", "2d")
+                    v.text("2D Drawing")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("cad-tab")
+                    v.attr("role", "tab")
+                    v.attr("aria-selected", "false")
+                    v.data("cad-tab", "3d")
+                    v.text("3D Interactive")
+                }
+            }
         }
         v.div { v =>
             v.class("cad-box__canvas")
             v.img("/img/sku/${s.part_number}.svg", "${s.part_number} ${s.title} parametric engineering drawing") { v =>
+                v.id("cad-2d-view")
                 v.class("cad-box__img")
                 v.attr("width", "480")
                 v.attr("height", "300")
                 v.attr("decoding", "async")
+            }
+            v.div { v =>
+                v.id("cad-3d-slot")
+                v.class("cad3d-slot")
+                v.attr("hidden", "hidden")
+                v.data("cad3d-state", "/cad/${s.part_number}.stl|${sku_color_hex(s)}")
             }
         }
         v.div { v =>

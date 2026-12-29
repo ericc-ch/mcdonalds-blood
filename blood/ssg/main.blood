@@ -12,28 +12,18 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
     let idx = catalog.CatalogIndex.build_summary_only(move cats, move subs, move dicts)
 
     let site = web_build.Site.new(out_dir)
-    site.origin = "http://localhost:3000"
+    site.origin = std.sys.Env.var("SITE_ORIGIN") ?? "http://localhost:3000"
     site.public_dir = "public"
     site.emit_sitemap = true
     site.emit_robots = true
     site.emit_cf_headers = false
     site.emit_manifest = true
 
-    let css_url = "/catalog.css"
-    let js_url = "/nav.js"
-
     // Static Home Page (/) — decoupled cached shell (cart/auth hydrated via /api/session)
     let home_meta = catalog.PageMeta {
         title: "McMaster-Blood Industrial Supply — 1,000,000 In-Stock Engineering Parts",
         description: "Fast industrial hardware catalog built in Blood and blood-web with 1,000,000 parametric SKUs.",
         canonical_path: site.canonical("/"),
-        css_url: css_url.clone(),
-        js_url: js_url.clone(),
-        search_q: "",
-        cart_count: 0u32,
-        active_nav: "catalog",
-        user_name: "",
-        shell_cached: true,
     }
     let home_doc = catalog.build_document(home_meta, { mut v => catalog.draw_home_main(idx, mut v) })
     site.add_page("/", home_doc)
@@ -45,13 +35,6 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
             title: "${c.name} — McMaster-Blood Industrial Supply",
             description: c.summary.clone(),
             canonical_path: site.canonical("/c/${c.slug}"),
-            css_url: css_url.clone(),
-            js_url: js_url.clone(),
-            search_q: "",
-            cart_count: 0u32,
-            active_nav: "catalog",
-            user_name: "",
-            shell_cached: true,
         }
         let c_doc = catalog.build_document(c_meta, { mut v => catalog.draw_category_hub_main(idx, c, mut v) })
         site.add_page("/c/${c.slug}", c_doc)
@@ -62,13 +45,6 @@ priv fn run_ssg() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
         title: "Page Not Found — McMaster-Blood Industrial Supply",
         description: "The requested catalog page or part number was not found.",
         canonical_path: "",
-        css_url: css_url.clone(),
-        js_url: js_url.clone(),
-        search_q: "",
-        cart_count: 0u32,
-        active_nav: "catalog",
-        user_name: "",
-        shell_cached: true,
     }
     let nf_doc = catalog.build_document(nf_meta, { mut v =>
         v.div { v =>

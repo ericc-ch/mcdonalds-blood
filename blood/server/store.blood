@@ -574,7 +574,7 @@ pub fn merge_guest_cart_to_user(mut db: bsqlite.Database, guest_sid: str, user_s
                     let cur = ex.rows[0u64].vals[0u64].as_i64() ?? 0i64
                     let _ = tx.exec_params(
                         "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
-                        [bsqlite.OwnedVal.Int(cur + gq), bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(part)],
+                        [bsqlite.OwnedVal.Int(std.num.min(cur + gq, catalog.MAX_LINE_QTY.to_i64())), bsqlite.OwnedVal.text(user_sid), bsqlite.OwnedVal.text(part)],
                     )?
                 } else {
                     let _ = tx.exec_params(
@@ -619,6 +619,7 @@ pub fn cart_total_count(mut db: bsqlite.Database, sid: str) -> u32 needs { std.s
 
 pub fn add_cart_item(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid: str, raw_part: str, qty: u32) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     if qty == 0u32 { return false }
+    let packs = std.num.min(qty, catalog.MAX_LINE_QTY)
     // Verify part against live bsqlite index so cart truth is always DB-backed
     let (_, sku) = match load_live_sku_by_part(mut db, idx, raw_part) {
         .Some(pair) => pair,
@@ -633,7 +634,7 @@ pub fn add_cart_item(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid: s
             )?
             if existing.len() > 0u64 {
                 let cur_q: i64 = if existing.cell(0u64, 0u64) is .Some(v) { v.as_i64() ?? 0i64 } else { 0i64 }
-                let next_q = cur_q + qty.to_i64()
+                let next_q = std.num.min(cur_q + packs.to_i64(), catalog.MAX_LINE_QTY.to_i64())
                 let _ = tx.exec_params(
                     "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
                     [bsqlite.OwnedVal.Int(next_q), bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part)],
@@ -641,7 +642,7 @@ pub fn add_cart_item(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid: s
             } else {
                 let _ = tx.exec_params(
                     "INSERT INTO cart_items (session_id, part_number, qty) VALUES (?, ?, ?);",
-                    [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part), bsqlite.OwnedVal.Int(qty.to_i64())],
+                    [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(canon_part), bsqlite.OwnedVal.Int(packs.to_i64())],
                 )?
             }
             true
@@ -669,7 +670,7 @@ pub fn update_cart_item(mut db: bsqlite.Database, sid: str, part: str, qty: u32)
         try {
             let _ = db.exec_params(
                 "UPDATE cart_items SET qty = ? WHERE session_id = ? AND part_number = ?;",
-                [bsqlite.OwnedVal.Int(qty.to_i64()), bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(key)],
+                [bsqlite.OwnedVal.Int(std.num.min(qty, catalog.MAX_LINE_QTY).to_i64()), bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(key)],
             )?
         } catch {
             e => std.sys.Stdio.eprintln("bsqlite error (update cart_item): ${bsqlite.error_text(e)}")
@@ -722,7 +723,7 @@ pub fn load_cart_lines(mut db: bsqlite.Database, idx: catalog.CatalogIndex, sid:
                 pack_qty: s.pack_qty,
                 unit_price_cents: unit_c,
                 qty: qty,
-                line_total_cents: unit_c * qty,
+                line_total_cents: unit_c.to_u64() * qty.to_u64(),
                 in_stock: s.in_stock,
             })
         }
@@ -741,13 +742,13 @@ pub fn create_order(
         return Option<catalog.OrderRecord>.None
     }
 
-    let subtotal: u32 = 0u32
+    let subtotal: u64 = 0u64
     for i in 0u64..lines.len() {
         subtotal = subtotal + lines[i].line_total_cents
     }
-    let shipping: u32 = if subtotal >= 15000u32 { 0u32 } else { 995u32 }
-    let tax: u32 = (subtotal * 7u32) / 100u32
-    let total: u32 = subtotal + shipping + tax
+    let shipping = catalog.shipping_for(subtotal)
+    let tax = catalog.tax_for(subtotal)
+    let total = subtotal + shipping + tax
     let created = "Same-Day Dispatch"
 
     try {
@@ -888,7 +889,7 @@ pub fn load_order_for_session(mut db: bsqlite.Database, code: str, sid: str) -> 
             pack_qty: (ir.vals[2u64].as_i64() ?? 0i64).to_u32(),
             unit_price_cents: (ir.vals[3u64].as_i64() ?? 0i64).to_u32(),
             qty: (ir.vals[4u64].as_i64() ?? 0i64).to_u32(),
-            line_total_cents: (ir.vals[5u64].as_i64() ?? 0i64).to_u32(),
+            line_total_cents: (ir.vals[5u64].as_i64() ?? 0i64).to_u64(),
         })
     }
 
@@ -901,10 +902,10 @@ pub fn load_order_for_session(mut db: bsqlite.Database, code: str, sid: str) -> 
         address: r.vals[5u64].as_str() ?? "",
         shipping_method: r.vals[6u64].as_str() ?? "",
         payment_method: r.vals[7u64].as_str() ?? "",
-        subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u32(),
-        shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u32(),
-        tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u32(),
-        total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u32(),
+        subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u64(),
+        shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u64(),
+        tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u64(),
+        total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u64(),
         lines: lines,
     })
 }
@@ -930,10 +931,10 @@ pub fn list_orders(mut db: bsqlite.Database, sid: str) -> Vec<catalog.OrderRecor
             address: r.vals[5u64].as_str() ?? "",
             shipping_method: r.vals[6u64].as_str() ?? "",
             payment_method: r.vals[7u64].as_str() ?? "",
-            subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u32(),
-            shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u32(),
-            tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u32(),
-            total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u32(),
+            subtotal_cents: (r.vals[8u64].as_i64() ?? 0i64).to_u64(),
+            shipping_cents: (r.vals[9u64].as_i64() ?? 0i64).to_u64(),
+            tax_cents: (r.vals[10u64].as_i64() ?? 0i64).to_u64(),
+            total_cents: (r.vals[11u64].as_i64() ?? 0i64).to_u64(),
             lines: [],
         })
     }

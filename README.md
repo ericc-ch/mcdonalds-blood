@@ -1,89 +1,87 @@
 # McMaster-Blood
 
-> **DEMO ONLY — NOT A REAL STORE**
->
-> This project is a technical performance demo and synthetic catalog benchmark. **It is not a real e-commerce storefront and is not affiliated with, endorsed by, or connected to McMaster-Carr Supply Company.** All 1,000,000 products, prices, warehouses, and orders are synthetic. Checkout is completely simulated — no real payments are processed and nothing is shipped.
+> **Demo only, not a store.** Every product, price, warehouse and order is made up. Checkout charges nothing and ships nothing. This project is not affiliated with McMaster-Carr. Don't enter real personal details.
 
-A 1,000,000-SKU industrial parts catalog inspired by McMaster-Carr's dense engineering UI and [NextFaster](https://github.com/ethanniser/NextFaster), written in native [Blood](https://blood-lang.org/) with embedded `bsqlite` and designed to run on a single **<$5/month Fly.io machine**.
+An industrial parts catalog with 1,000,000 generated SKUs, written in [Blood](https://github.com/anomalyco/blood). It copies the dense layout of McMaster-Carr and the instant feel of [NextFaster](https://github.com/ethanniser/NextFaster). One native process renders the pages, searches the catalog and stores orders in an embedded database, on a server that should cost under $3 a month.
 
----
+## Run it
 
-## Honest Feature Comparison
+With Nix, the dev shell has everything:
 
-We deliberately avoid overclaiming. Here is what is actually implemented in **Real McMaster-Carr**, **NextFaster** (`ethanniser/NextFaster`), and **McMaster-Blood**, including what is real vs. synthetic:
-
-| Feature | Real McMaster-Carr | NextFaster (Next.js 15 Demo) | McMaster-Blood (This Repo) |
-|---|---|---|---|
-| **Catalog Data** | ~700k+ **real** physical parts, specs, pricing, compliance docs | 1,000,000 **synthetic** AI-generated products (GPT-4o-mini) | 1,000,000 **synthetic** parametric industrial SKUs (12 categories, 48 subcategories) |
-| **Database & Storage** | Enterprise database & search infra | Neon Serverless **Postgres** + Drizzle ORM (networked DB) | Embedded **`bsqlite`** (71.4 MB on disk) + compact in-RAM SoA index (~87.6 MB RSS) |
-| **Parametric Spec Table & Faceted Filtering** | **Yes** — live multi-attribute filter rail + dense engineering spec tables | **No** — category/subcategory browsing + search only | **Yes** — live multi-facet filter rail (system, material, size, spec, finish, in-stock) with real counts, zero-count dimming, and sorting |
-| **Search** | Part-number jump, inch/metric unit matching, synonyms, live autocomplete | Fast autocomplete dropdown backed by Postgres | Live autocomplete (`/api/suggest`), exact part-number jump, inch/metric unit-aware search (`/s?q=...`) |
-| **Product Images / Visuals** | Real studio photos + sprite sheets + technical drawings | AI-generated raster images stored on **Vercel Blob** | 4 optimized category photos + 48-tile sprite sheet + **1,000,000 unique on-the-fly parametric SVG engineering drawings** (`/img/sku/{part}.svg`) — *not* studio photos |
-| **Downloadable CAD & 3D Preview** | **Yes** — manufacturer-verified 3D STEP/SOLIDWORKS/STL, 2D DXF/DWG, and interactive 3D preview | **No** | **Yes (parametric)** — downloadable 3D ASCII `.stl`, 2D R12 `.dxf`, 2D `.svg` + click-to-load **WebGL2 3D CAD viewer** built as a native Blood `wasm32` island using `blood-web`'s `web.GpuBuf` & `blood-gpu.min.js` (0 bytes on cold load) |
-| **Multi-Warehouse Inventory & ZIP ETA** | **Yes** — real live stock across 5 US warehouses + carrier cutoffs | **No** | **Yes (simulated + live DB)** — 5 US hubs (`IL`, `NJ`, `GA`, `OH`, `CA`), ZIP-to-hub ETA routing (`/api/stock/{part}?zip=...`), and real `bsqlite` stock decrements on checkout |
-| **Cart & Bulk Quick Order** | Persistent cart + BOM paste Quick Order + saved lists | Persistent cart (cookie + Postgres/streamed) | Persistent `bsqlite` cart + Bulk Quick Order / CSV BOM import (`/quick-order`) |
-| **Checkout & Orders** | **Real** payments, Net 30 billing, tax, shipping, returns | **No real checkout** | **Mock checkout** — persists orders/packing slips in `bsqlite` (`/orders/{code}`) and decrements hub stock; **no real payment or shipping** |
-| **Auth / Accounts** | Enterprise B2B accounts, PO approvals | Real sign-up / sign-in (`bcryptjs` + `jose`) | Real sign-up / sign-in (salted password hash + `HttpOnly` sessions in `bsqlite`, merges guest cart) |
-| **Caching & Navigation** | Edge CDN + sprite sheets + hover prefetch + minimal JS | Next.js 15 **PPR** + hover `<Link>` & image prefetch | Server-rendered HTML + hover prefetch + partial swaps (`X-Partial`, ~4.9 KB gzip JS) + `0 Set-Cookie` on catalog GETs + `ETag`/`304` + `s-maxage` |
-| **Hosting Cost** | Enterprise infrastructure | Vercel + Neon Postgres + Vercel Blob (usage-based) | Single binary on Fly.io (`shared-cpu-1x`, 512 MB RAM + 1 GB volume ≈ **$3.34/mo**) + Cloudflare Free CDN |
-
-> See [`docs/blood-issues-and-workarounds.md`](docs/blood-issues-and-workarounds.md) for every experimental Blood, `blood-web`, and `bsqlite` quirk encountered and how each was worked around.
-
-### Trade-offs Worth Calling Out Explicitly
-- **Single-node embedded DB vs. networked Postgres**: NextFaster queries a remote serverless Postgres database (Neon) over the network; McMaster-Blood keeps `bsqlite` on local disk and indexes core filter columns in RAM. That makes single-node filtering much faster and far cheaper, at the cost of being single-writer / single-node unless you replicate SQLite.
-- **Procedural CAD & drawings vs. stored raster photos**: Generating `/img/sku/{part}.svg`, `/cad/{part}.stl`, and `/cad/{part}.dxf` on the fly avoids storing 1M files in paid object storage (keeping hosting under $5/mo), and every file is valid and dimensionally scaled to the SKU—but the visuals are simplified parametric engineering drawings and primitive CAD meshes, not studio photography or full threaded SolidWorks assemblies.
-
----
-
-## How Database Persistence & Inventory Work
-
-- **`data/catalog.sqlite` (`bsqlite`)** stores all 1,000,000 SKUs (`skus` table, ~71.4 MB with B-tree indexes) plus live mutable tables:
-  - `users` & `sessions` — salted password auth and `HttpOnly` session tokens
-  - `cart_items` — persistent shopping cart per session/account
-  - `orders` & `order_items` — persisted mock order receipts and packing slips
-  - `inventory_deltas` — tracks packs sold per `(part_number, warehouse_code)`
-- **How stock decrements work**: Each SKU has a deterministic baseline pack count across the 5 US hubs (`IL`, `NJ`, `GA`, `OH`, `CA`). When a mock order is placed via `POST /checkout`, the server atomically inserts/increments `sold_qty` for the fulfilling hub inside the same `bsqlite` transaction, and live queries (`GET /api/stock/{part}?zip=...`) return `max(0, baseline - sold_qty)`.
-- **Restocking**: There is currently no background auto-restock cron. Stock deltas persist across restarts in `data/catalog.sqlite`; clearing `inventory_deltas` (or resetting the DB file) restores baseline stock.
-
----
-
-## Measured Footprint
-
-- **Catalog**: `1,000,000` SKUs across `12` categories / `48` subcategories
-- **Database file**: `~71.4 MB` (`data/catalog.sqlite`)
-- **Server memory (RSS)**: `~87.6 MB`
-- **Client JS**: `~4.6 KB` gzipped (`public/nav.js`, zero framework runtime, `saveData`/2G backoff)
-- **On-the-fly generation**: `~1–2 ms` per unique SKU SVG, 3D STL, or 2D DXF (cached with `ETag`, `304`, `Cache-Control: public, max-age=31536000, immutable`, `0 Set-Cookie`)
-
----
-
-## Running Locally
-
-```bash
-# Build the native Blood server binary
-sh scripts/build.sh
-
-# Run check & lint (0 warnings)
-npm run lint
-
-# Start server on port 3000 (auto-seeds 1M SKUs on first boot in ~11s; warm reloads in ~1.3s)
-./target/release/mcmaster-server
+```sh
+nix develop -c sh scripts/dev.sh    # http://localhost:3000
 ```
 
----
+Without Nix, install Blood 0.0.25, `clang` and `lld`, then run `sh scripts/dev.sh`. The first start generates the catalog, which takes about 6 seconds.
 
-## Deploying to Fly.io (Under $5/Month)
-
-The included `Dockerfile` (multi-stage Ubuntu 24.04 + Blood native binary, zero Node.js runtime) and `fly.toml` target a single machine + 1 GB persistent volume for `data/catalog.sqlite`:
-
-```bash
-fly launch --no-deploy
-fly volumes create mcmaster_data --size 1 --region ord
-fly deploy
+```sh
+blood check && blood lint blood/                              # types and lint
+blood test --engine native blood/cad3d/mesh_tests.blood       # 3D triangle ordering
+sh scripts/smoke.sh                                           # HTTP checks against the running server
 ```
 
-**Estimated monthly cost on Fly.io**:
-- `shared-cpu-1x` with `512 MB` RAM: **~$3.19/mo** (or `256 MB` RAM: **~$1.94/mo**, since RSS is ~88 MB)
-- `1 GB` persistent volume: **~$0.15/mo**
-- Cloudflare Free CDN in front (caches `s-maxage` HTML + `immutable` `/img/sku/*.svg` & `/cad/*`): **$0/mo**
-- **Total**: **~$3.34/mo** (or **~$2.09/mo** on 256 MB RAM)
+To put it online, see [docs/deployment.md](docs/deployment.md): Fly.io behind Cloudflare, about $0.20 a month when idle and $2.35 if it never sleeps, plus traffic and a domain.
+
+## Comparison
+
+The McMaster-Carr column covers only what its public pages say. The NextFaster column comes from reading its source in December 2026. "Not checked" means exactly that.
+
+| | McMaster-Carr | NextFaster | This repo |
+| --- | --- | --- | --- |
+| Products | Over 700,000, real | Over 1,000,000, AI-generated | 1,000,000, generated by rules |
+| Product images | Real | AI-generated; the authors note they are not all distinct | Shared category images, plus a generated drawing per SKU |
+| Category browsing | Yes | Yes | Yes |
+| Filters with counts | Filters yes, counts not checked | No | Yes |
+| Search | Yes | Dropdown, up to 5 products | Dropdown, results page, part numbers, inch and metric sizes |
+| Cart | Yes | Cookie, kept for a week | Database, merged into your account at sign-in |
+| Paste a parts list | Not checked | No | Yes |
+| Checkout | Real | No | **Mock**: saves an order, takes no payment |
+| Order history | Yes | Page exists, always empty | Yes, mock orders |
+| Accounts | Yes | Yes | Yes, without email verification or password reset |
+| Login rate limit | Not checked | In the app | Only through a Cloudflare rule |
+| Stock and delivery dates | Real | No | **Simulated** for five warehouses |
+| CAD downloads | Real models for many parts, in many formats | No | **Simplified shapes**: STL, DXF, SVG. No STEP |
+| 3D preview | Not checked | No | Yes, draws the STL you would download |
+| Social preview images | Not checked | Yes | No |
+| Hosting | Not public | Vercel, Neon, Vercel Blob | One Fly.io machine, Cloudflare |
+
+### Where this repo falls short
+
+- **The data is fake and regular.** Rules produce every size, material and price combination, so searching it is easier than searching a real catalog.
+- **CAD files are not engineering models.** They have the right nominal size and basic form. Threads, hex sockets, gear teeth, bearing balls, fitting bends and T-slots are missing, and long stock is cut short. The 2D drawings are schematic, and their proportions can differ from the STL.
+- **It is one process on one machine.** Requests are handled one at a time, and there is no failover. NextFaster runs on a platform that scales out.
+- **The hosting costs are not comparable.** NextFaster's authors report $513 for a million page views in three weeks. This repo has never served that traffic, and its figure is a calculation, not a bill.
+- **No speed comparison with either site has been made.** The timings below cover only this server.
+
+## How it works
+
+- **Catalog.** `bsqlite` stores the SKUs. At startup the server loads them into compact in-memory columns, which answer searches and filters. Add `?mode=db` to a subcategory or product URL to query the database instead.
+- **Pages.** Home and category pages are built ahead of time. Subcategory, search and product pages are rendered on request and kept in a small in-memory cache. They are the same for everyone, so a CDN can cache them. `public/nav.js` then fills in the cart count and account name, preloads links and swaps page content without a full reload.
+- **Orders.** Checkout runs in one transaction: it saves the order, empties the cart and lowers the simulated stock. Stock is never refilled.
+- **3D viewer.** A WebAssembly module written in Blood, loaded only when you open the 3D tab.
+
+| Path | Contents |
+| --- | --- |
+| `blood/catalog` | Data generator, search, page views, CAD and drawing output |
+| `blood/server` | HTTP routes, database, accounts |
+| `blood/ssg` | Builds the static pages |
+| `blood/cad3d` | 3D viewer |
+| `vendor` | [blood-web](https://github.com/anomalyco/blood-web), unmodified |
+
+[docs/blood-issues-and-workarounds.md](docs/blood-issues-and-workarounds.md) lists the problems we hit in Blood, blood-web and bsqlite.
+
+## Measurements
+
+Taken on a developer laptop on December 29, 2026, so expect a small shared CPU to be slower. Times are server time, the median of seven requests, with caches bypassed where there is one.
+
+| | |
+| --- | ---: |
+| Search `m6 bolt` | 0.43 ms |
+| Filter a subcategory | 0.52 ms |
+| Product page | 0.14 ms |
+| STL file | 0.22 ms |
+| Subcategory page 50 from the database (`?mode=db`) | 24 ms |
+| Memory in use, and peak during the smoke test, in a 256 MB container | 82 MB, 98 MB |
+| Database file | 75 MB |
+| JavaScript on every page, gzipped | 5.3 KB |
+| 3D viewer, only when opened, gzipped | 102 KB |

@@ -1,45 +1,33 @@
-# Multi-stage native Blood production image (zero Node.js at runtime)
-FROM ubuntu:24.04 AS builder
-
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl clang lld xz-utils \
+# Build: native server, static pages, WASM viewer and a ready-made catalog database.
+FROM debian:13-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld \
     && rm -rf /var/lib/apt/lists/*
 
-# Install official Blood toolchain
-RUN curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh | sh
-ENV PATH="/root/.blood/bin:${PATH}"
-ENV BLOOD_CC=clang
-# Portable CPU target so the native binary runs cleanly across all Fly.io host CPUs
+# Same release as package.lock.
+ENV BLOOD_VERSION=0.0.25
+RUN curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" | sh
+ENV PATH="/root/.blood/bin:${PATH}" BLOOD_CC=clang
+# Fly hosts differ, so do not tune the binary for the build machine.
 ENV BLOOD_CPU=generic
 
 WORKDIR /src
-COPY workspace.blood ./
-COPY blood ./blood
-COPY vendor ./vendor
-COPY public ./public
-COPY scripts/build.sh ./scripts/build.sh
+COPY . .
+# Public address used in canonical links and the sitemap.
+ARG SITE_ORIGIN=http://localhost:3000
+RUN SITE_ORIGIN="$SITE_ORIGIN" sh scripts/build.sh
 
-RUN FORCE_REBUILD=1 sh scripts/build.sh
+# Seed here rather than on first boot: a small Fly machine gets 5 s of CPU burst and is then throttled
+# to 1/16 of a core, which would stretch seeding a million rows to minutes.
+RUN sh scripts/seed.sh /src/seed/catalog.sqlite
 
-# Minimal runtime image (only libc + libm + single native Blood binary + prebuilt site assets)
-FROM ubuntu:24.04 AS runtime
-
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u 10001 appuser
-
+FROM debian:13-slim
+RUN useradd --system app
 WORKDIR /app
-COPY --from=builder /src/target/mcmaster-server /app/mcmaster-server
-COPY --from=builder /src/target/site /app/site
+COPY --from=builder /src/target/mcmaster-server ./
+COPY --from=builder /src/target/site ./site
+COPY --from=builder /src/seed ./seed
+COPY scripts/entrypoint.sh ./
 
-RUN mkdir -p /data && chown -R appuser:appuser /app /data
-USER appuser
-
-ENV PORT=3000
-ENV SITE_DIR=/app/site
-ENV CATALOG_DB=/data/catalog.sqlite
-
+ENV PORT=3000 SITE_DIR=/app/site CATALOG_DB=/data/catalog.sqlite
 EXPOSE 3000
-CMD ["/app/mcmaster-server"]
+CMD ["sh", "/app/entrypoint.sh"]

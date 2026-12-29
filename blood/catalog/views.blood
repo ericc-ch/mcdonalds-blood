@@ -2,17 +2,20 @@
 /// and the native Blood HTTP server (blood/server) for full pages and partial DOM swaps.
 namespace catalog
 
+/// Page head and header state. The defaults describe a shared page that is the same for every visitor
+/// and can sit in the CDN; nav.js then fills in the cart and account. Pages rendered for one visitor
+/// set `shell_cached: false` along with that visitor's cart and name.
 pub struct PageMeta {
     pub title: str
     pub description: str
     pub canonical_path: str
-    pub css_url: str
-    pub js_url: str
-    pub search_q: str
-    pub cart_count: u32
-    pub active_nav: str
-    pub user_name: str
-    pub shell_cached: bool
+    pub css_url: str = "/catalog.css"
+    pub js_url: str = "/nav.js"
+    pub search_q: str = ""
+    pub cart_count: u32 = 0u32
+    pub active_nav: str = "catalog"
+    pub user_name: str = ""
+    pub shell_cached: bool = true
 }
 
 /// Renders one of the 48 hardware tiles from the single cached 8x6 raster sprite sheet (`/img/hardware-sprite.png`).
@@ -1200,15 +1203,15 @@ pub fn draw_quick_order_main(report_opt: Option<QuickOrderReport>, prefill_part:
 
 /// Persistent Cart & Mock Checkout Page (`/cart`) backed by `bsqlite`.
 pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>) {
-    let subtotal: u32 = 0u32
-    let total_packs: u32 = 0u32
+    let subtotal: u64 = 0u64
+    let total_packs: u64 = 0u64
     for i in 0u64..lines.len() {
         subtotal = subtotal + lines[i].line_total_cents
-        total_packs = total_packs + lines[i].qty
+        total_packs = total_packs + lines[i].qty.to_u64()
     }
-    let shipping: u32 = if subtotal == 0u32 || subtotal >= 15000u32 { 0u32 } else { 995u32 }
-    let tax: u32 = (subtotal * 7u32) / 100u32
-    let grand_total: u32 = subtotal + shipping + tax
+    let shipping = shipping_for(subtotal)
+    let tax = tax_for(subtotal)
+    let grand_total = subtotal + shipping + tax
 
     v.div { v =>
         v.class("narrow-wrap")
@@ -1301,7 +1304,7 @@ pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>
                                             v.button { v => v.type_attr("submit"); v.class("btn-xs"); v.text("Update") }
                                         }
                                     }
-                                    v.td { v => v.class("num-col price-cell"); v.text(format_price(ln.line_total_cents)) }
+                                    v.td { v => v.class("num-col price-cell"); v.text(format_total(ln.line_total_cents)) }
                                     v.td { v =>
                                         v.form { v =>
                                             v.attr("action", "/cart/update")
@@ -1330,20 +1333,20 @@ pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>
                         v.class("summary-list")
                         v.div { v =>
                             v.dt { v => v.text("Subtotal (${total_packs} packs)") }
-                            v.dd { v => v.class("mono-cell"); v.text(format_price(subtotal)) }
+                            v.dd { v => v.class("mono-cell"); v.text(format_total(subtotal)) }
                         }
                         v.div { v =>
-                            v.dt { v => v.text(if shipping == 0u32 { "Ground Shipping (Free over $$150)" } else { "Ground Shipping" }) }
-                            v.dd { v => v.class("mono-cell"); v.text(if shipping == 0u32 { "FREE" } else { format_price(shipping) }) }
+                            v.dt { v => v.text(if shipping == 0u64 { "Ground Shipping (Free over $$150)" } else { "Ground Shipping" }) }
+                            v.dd { v => v.class("mono-cell"); v.text(if shipping == 0u64 { "FREE" } else { format_total(shipping) }) }
                         }
                         v.div { v =>
                             v.dt { v => v.text("Estimated Tax (7%)") }
-                            v.dd { v => v.class("mono-cell"); v.text(format_price(tax)) }
+                            v.dd { v => v.class("mono-cell"); v.text(format_total(tax)) }
                         }
                         v.div { v =>
                             v.class("summary-total")
                             v.dt { v => v.text("Estimated Total") }
-                            v.dd { v => v.class("mono-cell"); v.text(format_price(grand_total)) }
+                            v.dd { v => v.class("mono-cell"); v.text(format_total(grand_total)) }
                         }
                     }
 
@@ -1395,7 +1398,7 @@ pub fn draw_cart_main(lines: [CartLine], notice: str, mut v: web.View<web.NoMsg>
                         v.button { v =>
                             v.type_attr("submit")
                             v.class("btn-primary btn-full")
-                            v.text("Place Demo Order (Not Real) · ${format_price(grand_total)}")
+                            v.text("Place Demo Order (Not Real) · ${format_total(grand_total)}")
                         }
                     }
                 }
@@ -1453,7 +1456,7 @@ pub fn draw_order_receipt_main(ord: OrderRecord, mut v: web.View<web.NoMsg>) {
                             v.td { v => v.class("num-col mono-cell"); v.text("${ln.pack_qty}") }
                             v.td { v => v.class("num-col mono-cell"); v.text("${ln.qty}") }
                             v.td { v => v.class("num-col mono-cell"); v.text(format_price(ln.unit_price_cents)) }
-                            v.td { v => v.class("num-col price-cell"); v.text(format_price(ln.line_total_cents)) }
+                            v.td { v => v.class("num-col price-cell"); v.text(format_total(ln.line_total_cents)) }
                         }
                     }
                 }
@@ -1461,10 +1464,10 @@ pub fn draw_order_receipt_main(ord: OrderRecord, mut v: web.View<web.NoMsg>) {
 
             v.div { v =>
                 v.class("receipt-totals")
-                v.div { v => v.text("Subtotal: ${format_price(ord.subtotal_cents)}") }
-                v.div { v => v.text("Shipping: ${if ord.shipping_cents == 0u32 { "FREE" } else { format_price(ord.shipping_cents) }}") }
-                v.div { v => v.text("Tax: ${format_price(ord.tax_cents)}") }
-                v.div { v => v.class("receipt-grand"); v.text("Total: ${format_price(ord.total_cents)}") }
+                v.div { v => v.text("Subtotal: ${format_total(ord.subtotal_cents)}") }
+                v.div { v => v.text("Shipping: ${if ord.shipping_cents == 0u64 { "FREE" } else { format_total(ord.shipping_cents) }}") }
+                v.div { v => v.text("Tax: ${format_total(ord.tax_cents)}") }
+                v.div { v => v.class("receipt-grand"); v.text("Total: ${format_total(ord.total_cents)}") }
             }
 
             v.div { v =>
@@ -1518,7 +1521,7 @@ pub fn draw_orders_list_main(orders: [OrderRecord], mut v: web.View<web.NoMsg>) 
                             v.td { v => v.class("mono-cell"); v.text(if o.po_number != "" { o.po_number } else { "—" }) }
                             v.td { v => v.text("${o.customer_name}${if o.company != "" { " (${o.company})" } else { "" }}") }
                             v.td { v => v.text(o.shipping_method) }
-                            v.td { v => v.class("num-col price-cell"); v.text(format_price(o.total_cents)) }
+                            v.td { v => v.class("num-col price-cell"); v.text(format_total(o.total_cents)) }
                             v.td { v => v.a("/orders/${o.order_code}") { v => v.class("btn-xs"); v.text("Receipt") } }
                         }
                     }

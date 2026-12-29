@@ -1,0 +1,10 @@
+/// 3D CAD viewer island: draws the SKU's downloadable STL with WebGL2.
+Package {
+    name: "cad3d"
+    src: "."
+    entry: "cad3d.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*"] }
+}

@@ -43,7 +43,7 @@
     const hit = cache.get(key);
     if (hit && Date.now() - hit.ts < TTL_MS) return hit.p;
     if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value);
-    const p = fetch(toPartialUrl(href), { headers: { 'X-Partial': '1' }, credentials: 'same-origin' })
+    const p = fetch(toPartialUrl(href), { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.text() : null))
       .catch(() => null);
     cache.set(key, { ts: Date.now(), p });
@@ -352,6 +352,7 @@
       document.head.appendChild(s);
     });
   const ensureBloodWebGpu = () => {
+    if (!document.createElement('canvas').getContext('webgl2')) return Promise.reject(new Error('No WebGL2'));
     if (!bwGpuPromise) {
       bwGpuPromise = loadScriptOnce('/js/blood-gpu.min.js')
         .then(() => loadScriptOnce('/js/blood-dom.min.js'))
@@ -383,7 +384,7 @@
         if (!slot3d.querySelector('[data-bw-island]')) {
           const loading = document.createElement('div');
           loading.className = 'cad3d-loading';
-          loading.textContent = 'Loading blood-web WebGL2 3D CAD viewer…';
+          loading.textContent = 'Loading 3D viewer…';
           slot3d.replaceChildren(loading);
           ensureBloodWebGpu()
             .then(() => {

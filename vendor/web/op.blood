@@ -47,9 +47,10 @@ pub const OP_PREVENT_DEFAULT: u8 = 25u8
 pub const OP_STOP_PROPAGATION: u8 = 26u8
 pub const OP_CMD: u8 = 27u8
 pub const OP_DEF_TEMPLATE: u8 = 28u8
-pub const OP_CLONE_TEMPLATE: u8 = 29u8
 pub const OP_CLEAR_CHILDREN: u8 = 30u8
 pub const OP_CLONE_SEQ: u8 = 31u8
+pub const OP_DEF_SLOTS: u8 = 32u8
+pub const OP_SPAWN_SLOTS: u8 = 34u8
 
 pub const EVENT_CLICK: u8 = 1u8
 pub const EVENT_INPUT: u8 = 2u8
@@ -408,30 +409,63 @@ pub fn OpBuf.clone_seq(mut b: OpBuf, tpl_id: u32, base_did: u32) {
     b.count += 1u32
 }
 
-/// Defines a reusable static HTML template (cloned later via `clone_template`).
+/// Registers descendant dynamic-slot paths for a previously defined template.
+/// Bit 0 of `flags` (`1`) marks a `leaf` template (no dynamic child containers appended inside clones).
+/// `paths` lists only descendant slots; the cloned root is always `base_did`.
+pub fn OpBuf.def_slots(mut b: OpBuf, tpl_id: u32, leaf: bool, paths: [Vec<u32>]) {
+    b.ops.push_byte(OP_DEF_SLOTS)
+    b.push_var(tpl_id)
+    b.ops.push_byte(if leaf { 1u8 } else { 0u8 })
+    let count = paths.len()
+    b.push_var(count.to_u32())
+    for i in 0..count {
+        let path = paths[i]
+        let depth = if path.len() > 255u64 { 255u64 } else { path.len() }
+        b.ops.push_byte(depth.to_u8())
+        for j in 0..depth {
+            b.push_var(path[j])
+        }
+    }
+    b.count += 1u32
+}
+
+/// Begins a fused `OP_SPAWN_SLOTS` (34) op: clones `tpl_id` at `base_did`, writes `n_texts`
+/// initial text slots, binds `n_binds` events, and appends to `attach_code - 1` when
+/// `attach_code != 0` (`0` leaves the clone detached; `1` attaches to `ROOT_ID = 0`).
+/// Follow with `n_texts` `spawn_slots_text` calls, one `spawn_slots_binds`, and `n_binds`
+/// `spawn_slots_bind` calls.
+pub fn OpBuf.spawn_slots_head(mut b: OpBuf, tpl_id: u32, attach_code: u32, base_did: u32, n_texts: u8) {
+    b.ops.push_byte(OP_SPAWN_SLOTS)
+    b.push_var(tpl_id)
+    b.push_var(attach_code)
+    b.push_var(base_did)
+    b.ops.push_byte(n_texts)
+    b.count += 1u32
+}
+
+/// Writes one `(slot_off, str_ref)` entry inside an `OP_SPAWN_SLOTS` op.
+pub fn OpBuf.spawn_slots_text(mut b: OpBuf, slot_off: u8, val: str) {
+    b.ops.push_byte(slot_off)
+    b.push_str_ref(val)
+}
+
+/// Writes the `n_binds` count byte inside an `OP_SPAWN_SLOTS` op.
+pub fn OpBuf.spawn_slots_binds(mut b: OpBuf, n_binds: u8) {
+    b.ops.push_byte(n_binds)
+}
+
+/// Writes one `(slot_off, ev_kind, handler_slot)` entry inside an `OP_SPAWN_SLOTS` op.
+pub fn OpBuf.spawn_slots_bind(mut b: OpBuf, slot_off: u8, ev_kind: u8, handler_slot: u32) {
+    b.ops.push_byte(slot_off)
+    b.ops.push_byte(ev_kind)
+    b.push_var(handler_slot)
+}
+
+/// Defines a reusable static HTML template (cloned later via `OP_CLONE_SEQ` or `OP_SPAWN_SLOTS`).
 pub fn OpBuf.def_template(mut b: OpBuf, tpl_id: u32, html: str) {
     b.ops.push_byte(OP_DEF_TEMPLATE)
     b.push_var(tpl_id)
     b.push_str_ref(html)
-    b.count += 1u32
-}
-
-/// Clones a previously defined template and registers `slots` in the host's DOM ID table.
-/// Entry 0 should be the cloned root with an empty `path` (`depth = 0`).
-pub fn OpBuf.clone_template(mut b: OpBuf, tpl_id: u32, slots: [TplSlot]) {
-    b.ops.push_byte(OP_CLONE_TEMPLATE)
-    b.push_var(tpl_id)
-    let count = slots.len()
-    b.push_var(count.to_u32())
-    for i in 0..count {
-        let slot = slots[i]
-        b.push_var(slot.did)
-        let depth = if slot.path.len() > 255u64 { 255u64 } else { slot.path.len() }
-        b.ops.push_byte(depth.to_u8())
-        for j in 0..depth {
-            b.push_var(slot.path[j])
-        }
-    }
     b.count += 1u32
 }
 
@@ -530,7 +564,8 @@ pub fn OpBuf.count_opcode(b: OpBuf, want: u8) -> u32 {
             23u8 | 24u8 => 2u64,
             25u8 | 26u8 => 0u64,
             27u8 => { p = p + 1u64; 3u64 }
-            29u8 => { p = skip_clone_template(ov, p); 0u64 }
+            32u8 => { p = skip_def_slots(ov, p); 0u64 }
+            34u8 => { p = skip_spawn_slots(ov, p); 0u64 }
             _ => 0u64,
         }
         for _ in 0..nvars { p = skip_var(ov, p) }
@@ -544,8 +579,10 @@ priv fn skip_var(ov: [u8], start: u64) -> u64 {
     if p < ov.len() { p + 1u64 } else { p }
 }
 
-priv fn skip_clone_template(ov: [u8], start: u64) -> u64 {
+priv fn skip_def_slots(ov: [u8], start: u64) -> u64 {
     let p = skip_var(ov, start)
+    if p >= ov.len() { return p }
+    p += 1u64
     let count: u64 = 0u64
     let shift: u64 = 0u64
     while p < ov.len() {
@@ -556,11 +593,31 @@ priv fn skip_clone_template(ov: [u8], start: u64) -> u64 {
         shift += 7u64
     }
     for _ in 0..count {
-        p = skip_var(ov, p)
         if p >= ov.len() { break }
         let depth = ov[p].to_u64()
         p += 1u64
         for _ in 0..depth { p = skip_var(ov, p) }
+    }
+    p
+}
+
+priv fn skip_spawn_slots(ov: [u8], start: u64) -> u64 {
+    let p = skip_var(ov, skip_var(ov, skip_var(ov, start)))
+    if p >= ov.len() { return p }
+    let n_texts = ov[p].to_u64()
+    p += 1u64
+    for _ in 0..n_texts {
+        if p >= ov.len() { return p }
+        p += 1u64
+        p = skip_var(ov, skip_var(ov, p))
+    }
+    if p >= ov.len() { return p }
+    let n_binds = ov[p].to_u64()
+    p += 1u64
+    for _ in 0..n_binds {
+        if p + 2u64 > ov.len() { return ov.len() }
+        p += 2u64
+        p = skip_var(ov, p)
     }
     p
 }

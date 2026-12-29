@@ -1,42 +1,30 @@
-# Fly.io deployment config for McMaster-Blood (1,000,000 SKUs in bsqlite + compact SoA RAM index)
-# Deploy steps:
-#   1. fly launch --no-deploy --copy-config
-#   2. fly volumes create mcmaster_data --size 1 --region ord
-#   3. fly deploy
-#   4. Put Cloudflare (Free) in front with orange-cloud proxy for global Brotli + HTTP/3 edge caching
-
+# One small machine behind Cloudflare. Setup steps: docs/deployment.md
 app = "mcmaster-blood"
-primary_region = "ord"
+primary_region = "iad" # one of Fly's cheapest regions
 
-[build]
-  dockerfile = "Dockerfile"
+[build.args]
+  # Public address, used in canonical links and the sitemap. Change it to your domain.
+  SITE_ORIGIN = "https://mcmaster-blood.fly.dev"
 
-[env]
-  PORT = "3000"
-  SITE_DIR = "/app/site"
-  CATALOG_DB = "/data/catalog.sqlite"
-
-[mounts]
+[[mounts]]
   source = "mcmaster_data"
   destination = "/data"
+  initial_size = "1gb"
 
 [http_service]
   internal_port = 3000
   force_https = true
-  # Keep the single machine warm so the 1M-SKU index stays hot in ~86 MB RAM (warm boot is ~1.25s)
-  auto_stop_machines = "off"
+  # Sleep when idle, and wake on the next request that Cloudflare cannot answer from its cache.
+  auto_stop_machines = "suspend"
   auto_start_machines = true
-  min_machines_running = 1
-  processes = ["app"]
+  min_machines_running = 0
 
   [[http_service.checks]]
-    grace_period = "25s"
-    interval = "15s"
-    method = "GET"
     path = "/api/health"
-    timeout = "3s"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
 
 [[vm]]
-  cpu_kind = "shared"
-  cpus = 1
-  memory_mb = 512
+  size = "shared-cpu-1x"
+  memory = "256mb"

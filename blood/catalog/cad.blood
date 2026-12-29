@@ -1,5 +1,5 @@
 /// Parametric on-demand CAD & unique per-SKU engineering drawing generator:
-/// - Watertight 3D ASCII STL (`/cad/{part}.stl`) scaled to exact SKU mm dimensions
+/// - Simplified 3D ASCII STL (`/cad/{part}.stl`) scaled to the SKU's nominal mm dimensions
 /// - 2D AutoCAD R12 DXF (`/cad/{part}.dxf`) with orthographic front + end views
 /// - Unique 1M-SKU parametric engineering drawing SVG (`/img/sku/{part}.svg`, `/cad/{part}.svg`)
 /// Zero disk storage required — generated in <0.2 ms from each SKU's specs and CDN-cacheable `immutable`.
@@ -69,29 +69,13 @@ priv fn xml_escape(s: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-// 16-segment unit circle lookup tables (exact bit-for-bit, zero trig lib dependency)
-priv fn cos16(i: u64) -> f64 {
-    let k = i % 16u64
-    if k == 0u64 { 1.0 }
-    else if k == 1u64 { 0.92388 }
-    else if k == 2u64 { 0.70711 }
-    else if k == 3u64 { 0.38268 }
-    else if k == 4u64 { 0.0 }
-    else if k == 5u64 { -0.38268 }
-    else if k == 6u64 { -0.70711 }
-    else if k == 7u64 { -0.92388 }
-    else if k == 8u64 { -1.0 }
-    else if k == 9u64 { -0.92388 }
-    else if k == 10u64 { -0.70711 }
-    else if k == 11u64 { -0.38268 }
-    else if k == 12u64 { 0.0 }
-    else if k == 13u64 { 0.38268 }
-    else if k == 14u64 { 0.70711 }
-    else { 0.92388 }
-}
+/// Facets per circle. A multiple of 6, so hexagon corners land exactly on facet edges.
+priv const ARC_SEGMENTS: u64 = 24u64
 
-priv fn sin16(i: u64) -> f64 {
-    cos16(i + 12u64)
+/// `(cos, sin)` of facet edge `i`. The last edge reuses the first so that solids close exactly.
+priv fn arc_dir(i: u64) -> (f64, f64) {
+    let (s, c) = std.f64.sin_cos((i % ARC_SEGMENTS).to_f64() * 6.283185307179586 / ARC_SEGMENTS.to_f64())
+    (c, s)
 }
 
 priv fn cos6(i: u64) -> f64 {
@@ -121,6 +105,11 @@ struct Vec3 {
     z: f64
 }
 
+priv fn unit_xy(x: f64, y: f64) -> Vec3 {
+    let len = std.f64.sqrt(x * x + y * y)
+    Vec3 { x: x / len, y: y / len, z: 0.0 }
+}
+
 priv fn push_stl_tri(mut buf: std.bytes.Bytes, n: Vec3, a: Vec3, b: Vec3, c: Vec3) {
     buf.push_str("  facet normal ${fmt_f64_4(n.x)} ${fmt_f64_4(n.y)} ${fmt_f64_4(n.z)}\n")
     buf.push_str("    outer loop\n")
@@ -142,17 +131,14 @@ priv fn push_stl_cylinder(mut buf: std.bytes.Bytes, r: f64, z0: f64, z1: f64) {
     let n_bot = Vec3 { x: 0.0, y: 0.0, z: -1.0 }
     let c_top = Vec3 { x: 0.0, y: 0.0, z: z1 }
     let c_bot = Vec3 { x: 0.0, y: 0.0, z: z0 }
-    for i in 0u64..16u64 {
-        let j = (i + 1u64) % 16u64
-        let c0 = cos16(i)
-        let s0 = sin16(i)
-        let c1 = cos16(j)
-        let s1 = sin16(j)
+    for i in 0u64..ARC_SEGMENTS {
+        let (c0, s0) = arc_dir(i)
+        let (c1, s1) = arc_dir(i + 1u64)
         let b0 = Vec3 { x: r * c0, y: r * s0, z: z0 }
         let b1 = Vec3 { x: r * c1, y: r * s1, z: z0 }
         let t0 = Vec3 { x: r * c0, y: r * s0, z: z1 }
         let t1 = Vec3 { x: r * c1, y: r * s1, z: z1 }
-        let n_side = Vec3 { x: (c0 + c1) * 0.5, y: (s0 + s1) * 0.5, z: 0.0 }
+        let n_side = unit_xy(c0 + c1, s0 + s1)
         push_stl_quad(mut buf, n_side, b0, b1, t1, t0)
         push_stl_tri(mut buf, n_top, c_top, t0, t1)
         push_stl_tri(mut buf, n_bot, c_bot, b1, b0)
@@ -175,33 +161,42 @@ priv fn push_stl_hex_prism(mut buf: std.bytes.Bytes, r: f64, z0: f64, z1: f64) {
         let b1 = Vec3 { x: r * c1, y: r * s1, z: z0 }
         let t0 = Vec3 { x: r * c0, y: r * s0, z: z1 }
         let t1 = Vec3 { x: r * c1, y: r * s1, z: z1 }
-        let n_side = Vec3 { x: (c0 + c1) * 0.57735, y: (s0 + s1) * 0.57735, z: 0.0 }
+        let n_side = unit_xy(c0 + c1, s0 + s1)
         push_stl_quad(mut buf, n_side, b0, b1, t1, t0)
         push_stl_tri(mut buf, n_top, c_top, t0, t1)
         push_stl_tri(mut buf, n_bot, c_bot, b1, b0)
     }
 }
 
-/// Watertight hollow cylinder / washer / bearing / tube along Z from `z0` to `z1`.
-priv fn push_stl_annulus(mut buf: std.bytes.Bytes, r_in: f64, r_out: f64, z0: f64, z1: f64) {
+/// Radius of a hexagon with circumradius 1 in the direction of facet edge `i`.
+priv fn hex_radius(i: u64) -> f64 {
+    let deg = (i * 360u64 / ARC_SEGMENTS % 60u64).to_f64() - 30.0
+    0.8660254037844386 / std.f64.cos(deg * 0.017453292519943295)
+}
+
+/// Watertight ring along Z from `z0` to `z1` with a round bore, and a round or hexagonal outside
+/// (`r_out` is then the circumradius).
+priv fn push_stl_annulus(mut buf: std.bytes.Bytes, r_in: f64, r_out: f64, hex: bool, z0: f64, z1: f64) {
     let n_top = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
     let n_bot = Vec3 { x: 0.0, y: 0.0, z: -1.0 }
-    for i in 0u64..16u64 {
-        let j = (i + 1u64) % 16u64
-        let c0 = cos16(i)
-        let s0 = sin16(i)
-        let c1 = cos16(j)
-        let s1 = sin16(j)
-        let ob0 = Vec3 { x: r_out * c0, y: r_out * s0, z: z0 }
-        let ob1 = Vec3 { x: r_out * c1, y: r_out * s1, z: z0 }
-        let ot0 = Vec3 { x: r_out * c0, y: r_out * s0, z: z1 }
-        let ot1 = Vec3 { x: r_out * c1, y: r_out * s1, z: z1 }
+    for i in 0u64..ARC_SEGMENTS {
+        let (c0, s0) = arc_dir(i)
+        let (c1, s1) = arc_dir(i + 1u64)
+        let r0 = if hex { r_out * hex_radius(i) } else { r_out }
+        let r1 = if hex { r_out * hex_radius(i + 1u64) } else { r_out }
+        let ob0 = Vec3 { x: r0 * c0, y: r0 * s0, z: z0 }
+        let ob1 = Vec3 { x: r1 * c1, y: r1 * s1, z: z0 }
+        let ot0 = Vec3 { x: r0 * c0, y: r0 * s0, z: z1 }
+        let ot1 = Vec3 { x: r1 * c1, y: r1 * s1, z: z1 }
         let ib0 = Vec3 { x: r_in * c0, y: r_in * s0, z: z0 }
         let ib1 = Vec3 { x: r_in * c1, y: r_in * s1, z: z0 }
         let it0 = Vec3 { x: r_in * c0, y: r_in * s0, z: z1 }
         let it1 = Vec3 { x: r_in * c1, y: r_in * s1, z: z1 }
-        let n_out = Vec3 { x: (c0 + c1) * 0.5, y: (s0 + s1) * 0.5, z: 0.0 }
-        let n_in = Vec3 { x: -n_out.x, y: -n_out.y, z: 0.0 }
+        let edge_x = ob1.x - ob0.x
+        let edge_y = ob1.y - ob0.y
+        let edge = std.f64.sqrt(edge_x * edge_x + edge_y * edge_y)
+        let n_out = Vec3 { x: edge_y / edge, y: -edge_x / edge, z: 0.0 }
+        let n_in = unit_xy(-(c0 + c1), -(s0 + s1))
         push_stl_quad(mut buf, n_out, ob0, ob1, ot1, ot0)
         push_stl_quad(mut buf, n_in, ib1, ib0, it0, it1)
         push_stl_quad(mut buf, n_top, it0, ot0, ot1, it1)
@@ -229,7 +224,9 @@ priv fn push_stl_box(mut buf: std.bytes.Bytes, wx: f64, wy: f64, lz: f64) {
     push_stl_quad(mut buf, Vec3 { x: 1.0, y: 0.0, z: 0.0 }, p100, p110, p111, p101)
 }
 
-/// Generates a watertight 3D ASCII STL CAD model in millimeters matching the SKU's real dimensions.
+/// Generates an ASCII STL in millimeters: the SKU's nominal envelope built from closed solids.
+/// It is deliberately simplified. Threads, drive recesses, gear teeth, bearing balls, fitting bends
+/// and T-slots are not modelled, and long stock is cut to a preview length.
 pub fn generate_sku_stl(s: Sku, sub: Subcategory) -> str {
     let d_mm = if s.size_mm_x100 >= 150u32 { s.size_mm_x100.to_f64() / 100.0 } else { 6.0 }
     let l_mm = if s.length_mm_x100 >= 200u32 { s.length_mm_x100.to_f64() / 100.0 } else { d_mm * 2.5 }
@@ -253,21 +250,21 @@ pub fn generate_sku_stl(s: Sku, sub: Subcategory) -> str {
         let h = d_mm * 0.85
         let r_in = r * 0.9
         let r_out = r * 1.72
-        push_stl_annulus(mut buf, r_in, r_out, 0.0, h)
+        push_stl_annulus(mut buf, r_in, r_out, true, 0.0, h)
     } else if kind == "washer" {
         let r_in = r * 1.05
         let r_out = std.f64.max(r * 2.15, l_mm * 0.5)
         let thick = std.f64.max(d_mm * 0.16, 0.8)
-        push_stl_annulus(mut buf, r_in, r_out, 0.0, thick)
+        push_stl_annulus(mut buf, r_in, r_out, false, 0.0, thick)
     } else if kind == "bearing" || kind == "bushing" || kind == "collar" || kind == "gear" || kind == "oring" {
         let r_in = r
         let r_out = std.f64.max(r * 1.95, l_mm * 0.5)
         let width = std.f64.max(d_mm * 0.55, 3.0)
-        push_stl_annulus(mut buf, r_in, r_out, 0.0, width)
+        push_stl_annulus(mut buf, r_in, r_out, false, 0.0, width)
     } else if kind == "tube" || kind == "fitting" {
         let r_out = r * 1.25
         let r_in = r * 0.82
-        push_stl_annulus(mut buf, r_in, r_out, 0.0, std.f64.min(l_mm, 120.0))
+        push_stl_annulus(mut buf, r_in, r_out, false, 0.0, std.f64.min(l_mm, 120.0))
     } else if kind == "bar" || kind == "sheet" || kind == "extrusion" {
         let wx = d_mm
         let wy = if kind == "sheet" { std.f64.max(d_mm * 0.25, 1.5) } else { d_mm }
@@ -354,6 +351,11 @@ struct MaterialPalette {
     mid: str
     lo: str
     stroke: str
+}
+
+/// `rrggbb` base color for the 3D viewer, matching the shading of the 2D drawing.
+pub fn sku_color_hex(s: Sku) -> str {
+    palette_for_sku(s.material, s.finish).mid[1u64..7u64].clone()
 }
 
 priv fn palette_for_sku(material: str, finish: str) -> MaterialPalette {
@@ -490,8 +492,9 @@ pub fn generate_sku_svg(s: Sku, sub: Subcategory) -> str {
             let mr = (or_px + ir_px) * 0.5
             buf.push_str("<circle cx=\"${fmt_f64_2(fx)}\" cy=\"${fmt_f64_2(cy)}\" r=\"${fmt_f64_2(mr)}\" fill=\"none\" stroke=\"#006837\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>")
             for b in 0u64..8u64 {
-                let bx = fx + mr * cos16(b * 2u64)
-                let by = cy + mr * sin16(b * 2u64)
+                let (ball_c, ball_s) = arc_dir(b * ARC_SEGMENTS / 8u64)
+                let bx = fx + mr * ball_c
+                let by = cy + mr * ball_s
                 buf.push_str("<circle cx=\"${fmt_f64_2(bx)}\" cy=\"${fmt_f64_2(by)}\" r=\"5.5\" fill=\"#e8eee9\" stroke=\"${pal.stroke}\" stroke-width=\"1.1\"/>")
             }
         }

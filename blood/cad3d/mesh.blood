@@ -1,0 +1,185 @@
+/// ASCII STL parsing and back-to-front triangle ordering.
+///
+/// blood-web's WebGL2 context has no depth buffer, so triangles are ordered with a BSP tree. Unlike
+/// sorting by centroid, that order is exact from every angle; triangles that straddle a splitting
+/// plane are cut once, when the tree is built.
+namespace cad3d
+
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub struct Tri {
+    pub n: Vec3
+    pub a: Vec3
+    pub b: Vec3
+    pub c: Vec3
+}
+
+priv const NO_NODE: u64 = 0xffff_ffffu64
+/// Vertices this close to a plane (mm) lie on it. STL coordinates carry four decimals.
+priv const PLANE_EPS: f64 = 0.002
+
+struct BspNode {
+    n: Vec3
+    d: f64
+    front: u64
+    back: u64
+    tris: Vec<Tri>
+}
+
+pub struct Mesh {
+    priv nodes: Vec<BspNode>
+    pub center: Vec3
+    pub radius: f64
+}
+
+pub fn dot(a: Vec3, b: Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+priv fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    Vec3 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
+}
+
+/// Reads the `vertex` lines of an ASCII STL and derives each normal from the winding order.
+pub fn parse_stl(text: str) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    let pts: Vec<Vec3> = []
+    let lines = std.text.lines(text)
+    for i in 0u64..lines.len() {
+        let tok = std.text.split_whitespace(lines[i])
+        if tok.len() != 4u64 || tok[0u64] != "vertex" { continue }
+        pts.push(Vec3 {
+            x: std.num.parse_f64(tok[1u64]) ?? 0.0,
+            y: std.num.parse_f64(tok[2u64]) ?? 0.0,
+            z: std.num.parse_f64(tok[3u64]) ?? 0.0,
+        })
+        if pts.len() < 3u64 { continue }
+        let n = cross(sub(pts[1u64], pts[0u64]), sub(pts[2u64], pts[0u64]))
+        let len = std.f64.sqrt(dot(n, n))
+        if len > 0.0 {
+            let unit = Vec3 { x: n.x / len, y: n.y / len, z: n.z / len }
+            out.push(Tri { n: unit, a: pts[0u64], b: pts[1u64], c: pts[2u64] })
+        }
+        pts.clear()
+    }
+    out
+}
+
+/// Appends the part of `t` on the positive side of the plane, or the negative side when `sign` is -1.
+priv fn clip_into(t: Tri, n: Vec3, d: f64, sign: f64, mut out: Vec<Tri>) {
+    let src: [Vec3; 3] = [t.a, t.b, t.c]
+    let poly: Vec<Vec3> = []
+    for i in 0u64..3u64 {
+        let p = src[i]
+        let q = src[(i + 1u64) % 3u64]
+        let dp = (dot(n, p) - d) * sign
+        let dq = (dot(n, q) - d) * sign
+        if dp >= -PLANE_EPS { poly.push(p) }
+        if (dp > PLANE_EPS && dq < -PLANE_EPS) || (dp < -PLANE_EPS && dq > PLANE_EPS) {
+            poly.push(lerp(p, q, dp / (dp - dq)))
+        }
+    }
+    for i in 2u64..poly.len() {
+        out.push(Tri { n: t.n, a: poly[0u64], b: poly[i - 1u64], c: poly[i] })
+    }
+}
+
+struct Pending {
+    tris: Vec<Tri>
+    parent: u64
+    in_front: bool
+}
+
+pub fn Mesh.build(move tris: Vec<Tri>) -> Mesh {
+    let lo = Vec3 { x: 1.0e9, y: 1.0e9, z: 1.0e9 }
+    let hi = Vec3 { x: -1.0e9, y: -1.0e9, z: -1.0e9 }
+    for i in 0u64..tris.len() {
+        let pts: [Vec3; 3] = [tris[i].a, tris[i].b, tris[i].c]
+        for k in 0u64..3u64 {
+            let p = pts[k]
+            lo = Vec3 { x: std.f64.min(lo.x, p.x), y: std.f64.min(lo.y, p.y), z: std.f64.min(lo.z, p.z) }
+            hi = Vec3 { x: std.f64.max(hi.x, p.x), y: std.f64.max(hi.y, p.y), z: std.f64.max(hi.z, p.z) }
+        }
+    }
+    let diag = sub(hi, lo)
+
+    let nodes: Vec<BspNode> = []
+    let work: Vec<Pending> = []
+    if !tris.is_empty() { work.push(Pending { tris: move tris, parent: NO_NODE, in_front: false }) }
+    while !work.is_empty() {
+        let job = work.pop() catch { std.NotFound => break }
+        // The middle triangle keeps the tree shallower than the first one does on ring-ordered meshes.
+        let pivot = job.tris[job.tris.len() / 2u64]
+        let n = pivot.n
+        let d = dot(n, pivot.a)
+        let on_plane: Vec<Tri> = []
+        let front: Vec<Tri> = []
+        let back: Vec<Tri> = []
+        for i in 0u64..job.tris.len() {
+            let t = job.tris[i].clone()
+            let da = dot(n, t.a) - d
+            let db = dot(n, t.b) - d
+            let dc = dot(n, t.c) - d
+            let far = std.f64.max(da, std.f64.max(db, dc))
+            let near = std.f64.min(da, std.f64.min(db, dc))
+            if far <= PLANE_EPS && near >= -PLANE_EPS {
+                on_plane.push(t)
+            } else if near >= -PLANE_EPS {
+                front.push(t)
+            } else if far <= PLANE_EPS {
+                back.push(t)
+            } else {
+                clip_into(t, n, d, 1.0, mut front)
+                clip_into(t, n, d, -1.0, mut back)
+            }
+        }
+        let id = nodes.len()
+        nodes.push(BspNode { n: n, d: d, front: NO_NODE, back: NO_NODE, tris: move on_plane })
+        if job.parent != NO_NODE {
+            if job.in_front { nodes[job.parent].front = id } else { nodes[job.parent].back = id }
+        }
+        if !front.is_empty() { work.push(Pending { tris: move front, parent: id, in_front: true }) }
+        if !back.is_empty() { work.push(Pending { tris: move back, parent: id, in_front: false }) }
+    }
+    Mesh {
+        nodes: move nodes,
+        center: Vec3 { x: (lo.x + hi.x) * 0.5, y: (lo.y + hi.y) * 0.5, z: (lo.z + hi.z) * 0.5 },
+        radius: std.f64.max(std.f64.sqrt(dot(diag, diag)) * 0.5, 0.001),
+    }
+}
+
+/// The triangles facing `eye`, farthest first. `eye` points from the part to the viewer, and the
+/// projection is orthographic, so one direction decides the order everywhere.
+pub fn Mesh.back_to_front(m: Mesh, eye: Vec3) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    // (node, children already queued)
+    let stack: Vec<(u64, bool)> = []
+    if !m.nodes.is_empty() { stack.push((0u64, false)) }
+    while !stack.is_empty() {
+        let (id, expanded) = stack.pop() catch { std.NotFound => break }
+        if expanded {
+            for i in 0u64..m.nodes[id].tris.len() {
+                let t = m.nodes[id].tris[i]
+                if dot(t.n, eye) > 0.0 { out.push(t.clone()) }
+            }
+            continue
+        }
+        let toward = dot(m.nodes[id].n, eye) > 0.0
+        let near = if toward { m.nodes[id].front } else { m.nodes[id].back }
+        let far = if toward { m.nodes[id].back } else { m.nodes[id].front }
+        // Popped in reverse: far side, this plane, near side.
+        if near != NO_NODE { stack.push((near, false)) }
+        stack.push((id, true))
+        if far != NO_NODE { stack.push((far, false)) }
+    }
+    out
+}

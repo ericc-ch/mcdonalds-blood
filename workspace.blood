@@ -3,6 +3,7 @@ Workspace {
         "vendor/web",
         "vendor/web_build",
         "blood/catalog",
+        "blood/cad3d",
         "blood/ssg",
         "blood/server",
     ]
@@ -10,6 +11,7 @@ Workspace {
         "vendor/web",
         "vendor/web_build",
         "blood/catalog",
+        "blood/cad3d",
         "blood/ssg",
         "blood/server",
     ]

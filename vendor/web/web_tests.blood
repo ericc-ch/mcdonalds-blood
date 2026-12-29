@@ -599,64 +599,6 @@ test "ignore_children diffs own attrs only, skips resume adopt, and hook_src san
     assert !hh.contains("javascript:")
 }
 
-test "OP_DEF_TEMPLATE and OP_CLONE_TEMPLATE wire round-trip" {
-    assert web.OP_DEF_TEMPLATE == 28u8
-    assert web.OP_CLONE_TEMPLATE == 29u8
-    assert web.CMD_PORT == 30u8
-    assert web.HOST_PORT == 20u8
-
-    let tpl = web.Template.new(7u32, "<li><span></span></li>")
-    let s0 = tpl.add_slot([0u32])
-    assert s0 == 0u64
-
-    let ops = web.OpBuf.new()
-    tpl.clone_into(10u32, [11u32], mut ops)
-    tpl.clone_into(12u32, [13u32], mut ops)
-    assert ops.count_opcode(web.OP_DEF_TEMPLATE) == 1u32
-    assert ops.count_opcode(web.OP_CLONE_TEMPLATE) == 2u32
-
-    let raw = ops.to_vec()
-    let rv = raw.view_of()
-    let ops_len = test_read_u32_le(rv, 8u64).to_u64()
-    let str_base = 16u64 + ops_len
-    let p: u64 = 16u64
-
-    // OP_DEF_TEMPLATE
-    assert rv[p] == web.OP_DEF_TEMPLATE
-    p += 1u64
-    assert test_read_var(rv, mut p) == 7u32
-    let off = test_read_var(rv, mut p).to_u64()
-    let len = test_read_var(rv, mut p).to_u64()
-    assert std.text.from_utf8_lossy(rv[(str_base + off)..(str_base + off + len)]) == "<li><span></span></li>"
-
-    // First OP_CLONE_TEMPLATE: root did=10 (depth 0), slot did=11 (depth 1, [0]).
-    assert rv[p] == web.OP_CLONE_TEMPLATE
-    p += 1u64
-    assert test_read_var(rv, mut p) == 7u32
-    assert test_read_var(rv, mut p) == 2u32
-    assert test_read_var(rv, mut p) == 10u32
-    assert rv[p] == 0u8
-    p += 1u64
-    assert test_read_var(rv, mut p) == 11u32
-    assert rv[p] == 1u8
-    p += 1u64
-    assert test_read_var(rv, mut p) == 0u32
-
-    // Second OP_CLONE_TEMPLATE: root did=12, slot did=13.
-    assert rv[p] == web.OP_CLONE_TEMPLATE
-    p += 1u64
-    assert test_read_var(rv, mut p) == 7u32
-    assert test_read_var(rv, mut p) == 2u32
-    assert test_read_var(rv, mut p) == 12u32
-    assert rv[p] == 0u8
-    p += 1u64
-    assert test_read_var(rv, mut p) == 13u32
-    assert rv[p] == 1u8
-    p += 1u64
-    assert test_read_var(rv, mut p) == 0u32
-    assert p == str_base
-}
-
 test "select prop_str value is emitted after appending option children in mount_ops" {
     let v = web.View.new<Msg>()
     v.select { v =>

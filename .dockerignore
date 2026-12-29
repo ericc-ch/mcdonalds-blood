@@ -1,9 +1,7 @@
-.git
-.env
-node_modules
-target
-data
-dist
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
+*
+!workspace.blood
+!package.lock
+!blood
+!vendor
+!public
+!scripts

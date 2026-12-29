@@ -1,0 +1,114 @@
+namespace cad3d
+
+priv fn box_stl(cx: f64, cy: f64, cz: f64, h: f64) -> str {
+    let s: [f64; 2] = [-h, h]
+    let out = ""
+    // Two triangles per face, wound counter-clockwise seen from outside.
+    for axis in 0u64..3u64 {
+        for side in 0u64..2u64 {
+            let quad: Vec<Vec3> = []
+            for k in 0u64..4u64 {
+                let k2 = if side == 1u64 { k } else { 3u64 - k }
+                let u = s[if k2 == 1u64 || k2 == 2u64 { 1u64 } else { 0u64 }]
+                let w = s[if k2 >= 2u64 { 1u64 } else { 0u64 }]
+                let f = s[side]
+                let p = if axis == 0u64 {
+                    Vec3 { x: f, y: u, z: w }
+                } else if axis == 1u64 {
+                    Vec3 { x: w, y: f, z: u }
+                } else {
+                    Vec3 { x: u, y: w, z: f }
+                }
+                quad.push(Vec3 { x: p.x + cx, y: p.y + cy, z: p.z + cz })
+            }
+            let order: [u64; 6] = [0u64, 1u64, 2u64, 0u64, 2u64, 3u64]
+            for k in 0u64..6u64 {
+                let p = quad[order[k]]
+                out = "${out}      vertex ${p.x} ${p.y} ${p.z}\n"
+            }
+        }
+    }
+    out
+}
+
+priv fn length(v: Vec3) -> f64 { std.f64.sqrt(dot(v, v)) }
+
+priv fn area(tris: Vec<Tri>) -> f64 {
+    let sum = 0.0
+    for i in 0u64..tris.len() {
+        sum = sum + length(cross(sub(tris[i].b, tris[i].a), sub(tris[i].c, tris[i].a))) * 0.5
+    }
+    sum
+}
+
+/// Paints `tris` in order over the ray `origin + t * eye` and returns the depth left on top, along
+/// with the depth that should be on top.
+priv fn painted_and_nearest(tris: Vec<Tri>, eye: Vec3, origin: Vec3) -> (f64, f64) {
+    let painted = -1.0e9
+    let nearest = -1.0e9
+    for i in 0u64..tris.len() {
+        let pts: [Vec3; 3] = [tris[i].a, tris[i].b, tris[i].c]
+        let inside = true
+        for k in 0u64..3u64 {
+            let edge = sub(pts[(k + 1u64) % 3u64], pts[k])
+            if dot(cross(edge, sub(origin, pts[k])), eye) < 0.0 { inside = false }
+        }
+        if inside {
+            let depth = dot(tris[i].n, sub(tris[i].a, origin)) / dot(tris[i].n, eye)
+            painted = depth
+            nearest = std.f64.max(nearest, depth)
+        }
+    }
+    (painted, nearest)
+}
+
+test "parse_stl reads a box and points every normal outwards" {
+    let tris = parse_stl(box_stl(0.0, 0.0, 0.0, 1.0))
+    assert tris.len() == 12u64
+    for i in 0u64..tris.len() { assert dot(tris[i].n, tris[i].a) > 0.99 }
+}
+
+test "parse_stl ignores text that is not an STL" {
+    assert parse_stl("Part not found").is_empty()
+    assert Mesh.build([]).back_to_front(Vec3 { x: 1.0, y: 0.0, z: 0.0 }).is_empty()
+}
+
+test "back_to_front leaves the nearest surface on top from every angle" {
+    // A small box touching and overlapping the side of a larger one: centroid sorting gets this wrong.
+    let stl = "${box_stl(0.0, 0.0, 0.0, 2.0)}${box_stl(1.5, 1.2, 2.5, 1.0)}"
+    let mesh = Mesh.build(parse_stl(stl))
+    let hits: u64 = 0u64
+    for yaw in 0u64..12u64 {
+        for pitch in 0u64..5u64 {
+            let (sy, cy) = std.f64.sin_cos(yaw.to_f64() * 0.5236 + 0.1)
+            let (sp, cp) = std.f64.sin_cos(pitch.to_f64() * 0.6 - 1.2)
+            let eye = Vec3 { x: cy * cp, y: sy * cp, z: sp }
+            let right = Vec3 { x: -sy, y: cy, z: 0.0 }
+            let up = cross(eye, right)
+            let tris = mesh.back_to_front(eye)
+            for gx in 0u64..9u64 {
+                for gy in 0u64..9u64 {
+                    let a = gx.to_f64() * 0.77 - 3.0
+                    let b = gy.to_f64() * 0.77 - 3.0
+                    let o = Vec3 { x: right.x * a + up.x * b, y: right.y * a + up.y * b, z: right.z * a + up.z * b }
+                    let (painted, nearest) = painted_and_nearest(tris, eye, o)
+                    if nearest > -1.0e8 { hits = hits + 1u64 }
+                    assert std.f64.abs(painted - nearest) < 0.01
+                }
+            }
+        }
+    }
+    assert hits > 1000u64
+}
+
+test "splitting triangles keeps the surface area" {
+    let tris = parse_stl("${box_stl(0.0, 0.0, 0.0, 2.0)}${box_stl(1.5, 1.2, 2.5, 1.0)}")
+    let mesh = Mesh.build(tris.clone())
+    let seen = 0.0
+    let eyes: [f64; 2] = [1.0, -1.0]
+    for i in 0u64..2u64 {
+        let e = eyes[i]
+        seen = seen + area(mesh.back_to_front(Vec3 { x: 0.3 * e, y: 0.5 * e, z: 0.8 * e }))
+    }
+    assert std.f64.abs(seen - area(tris)) < 0.05
+}

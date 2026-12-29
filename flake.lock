@@ -1,0 +1,85 @@
+{
+  "nodes": {
+    "blood-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798335802,
+        "narHash": "sha256-2u4qny62ikTgKrgdQzO0ZXVj7nXwHL4GJCtEB6c1bFE=",
+        "owner": "anomalyco",
+        "repo": "blood",
+        "rev": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anomalyco",
+        "ref": "v0.0.25",
+        "repo": "blood",
+        "type": "github"
+      }
+    },
+    "bloodbend": {
+      "inputs": {
+        "blood-src": "blood-src",
+        "nixpkgs": "nixpkgs",
+        "psychoscript-src": "psychoscript-src"
+      },
+      "locked": {
+        "lastModified": 1798514020,
+        "narHash": "sha256-Ww7cOiAmGuO0Ad0/OEl6i+2qvFOMLsm15VsIsL8x/C4=",
+        "owner": "ericc-ch",
+        "repo": "bloodbend",
+        "rev": "eeac6e1b73c820a84ab3840ed2cc40f2b2dde9b1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ericc-ch",
+        "repo": "bloodbend",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      }
+    },
+    "psychoscript-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798187557,
+        "narHash": "sha256-RQChyYK6ihOlNHszFRj2fnIymD2YkgxC61JJDkwqRpg=",
+        "owner": "anomalyco",
+        "repo": "psychoscript",
+        "rev": "336a8a58be83523a3045b5095ba48cc81cdfa249",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anomalyco",
+        "repo": "psychoscript",
+        "rev": "336a8a58be83523a3045b5095ba48cc81cdfa249",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "bloodbend": "bloodbend",
+        "nixpkgs": [
+          "bloodbend",
+          "nixpkgs"
+        ]
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
