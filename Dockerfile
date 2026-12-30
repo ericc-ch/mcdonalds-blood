@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 
 # Same release as package.lock.
-ENV BLOOD_VERSION=0.0.25
+ENV BLOOD_VERSION=0.0.28
 RUN curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" | sh
 ENV PATH="/root/.blood/bin:${PATH}" BLOOD_CC=clang
 # Fly hosts differ, so do not tune the binary for the build machine.

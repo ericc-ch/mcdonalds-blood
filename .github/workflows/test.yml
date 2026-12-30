@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      BLOOD_VERSION: 0.0.25 # same release as package.lock
+      BLOOD_VERSION: 0.0.28 # same release as package.lock
       BLOOD_CC: clang
     steps:
       - uses: actions/checkout@v7

@@ -10,7 +10,7 @@ Package {
         Dep { name: "ratelimit", source: .Blood, caps: [] }
         Dep { name: "svg", source: .Blood, caps: [] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     caps: [.Fs, .Net, .Clock, .Random, .Env, .Stdio, .Process, .Scheduler]
     test_caps: []

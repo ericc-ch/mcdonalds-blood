@@ -16,7 +16,7 @@ With Nix, the dev shell has everything:
 nix develop -c sh scripts/dev.sh    # http://localhost:3000
 ```
 
-Without Nix, install Blood 0.0.25, `clang` and `lld`, then run `sh scripts/dev.sh`. The first start generates the catalog, which takes about 6 seconds.
+Without Nix, install Blood 0.0.28, `clang` and `lld`, then run `sh scripts/dev.sh`. The first start generates the catalog, which takes about 6 seconds.
 
 ```sh
 blood check && blood lint blood/                              # types and lint
