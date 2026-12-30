@@ -1,6 +1,26 @@
 # Blood, blood-web and bsqlite: issues and workarounds
 
-Problems met while building this project with Blood 0.0.25, blood-web at `49f7dca` and bsqlite from the Blood 0.0.25 tag, and what we did about each. On December 29, 2026 that was the latest blood-web commit, and we checked the entries again, except those about speed and hosting (2.2, 4.1, 4.3, 4.4 and 4.6). None of them are filed upstream yet. [blood-web-issues.md](blood-web-issues.md) has the ones worth filing on blood-web, each with a minimal example and its cause.
+Problems met while building this project with Blood, blood-web at `49f7dca` and bsqlite, and what we did about each. None of them are filed upstream yet. [blood-web-issues.md](blood-web-issues.md) has the ones worth filing on blood-web, each with a minimal example and its cause.
+
+We started on Blood 0.0.25 and moved to 0.0.28 on December 30, 2026. Our code needed no changes, only `source: .Blood` in every `Grant` and `.Random` for bsqlite. That day we ran 2.1, 2.3, 3.1 to 3.3, 3.5, 3.7 to 3.9, 3.11, 3.12, 3.14, 3.15 and 4.2 again on 0.0.28, and looked up 3.10 and 4.5 in its source. Two are fixed: 3.9 and 4.2. The others behave as described. The rest of the list was last checked on 0.0.25, or not at all since we wrote it (2.2, 4.1, 4.3, 4.4 and 4.6).
+
+## Why blood-web is not the latest
+
+On December 29 and 30, 2026 blood-web was rewritten as v4. We stay on the version before it, because v4 (`7455e0e`) has no replacement for these, and our 3D modules need them all, most of them for the restaurant:
+
+| We use | In v4 |
+| --- | --- |
+| `cmds.raf`, one message per frame | Nothing. [#70](https://github.com/anomalyco/blood-web/pull/70), still open, adds `App.tick`, but its `Frame` has no GPU commands |
+| `observe_resize`, `measure`, `subscribe("scroll")` | Nothing |
+| `v.hook` and `cmds.port`, for the mouse, thumbs and photos | Nothing |
+| `match_media` for reduced motion | Only `Env.motion`, when the island opens |
+| `set_attr_sel`, `set_style_sel`, to move the page's own screen | Nothing |
+| `HostEvent.GpuContextLost` | Nothing |
+| `pointer_id` and `pointer_capture_sel`, for dragging a part | `PointerEvent` has a button and a position |
+
+Moving only the pages does not work either: both versions are a package called `web`, and Blood refuses two of the same name in one workspace.
+
+What v4 would bring: a table of 60 parts rendered in 58 µs instead of 78 µs, with the same bytes, and fetches that return bytes (1.10). `blood-gpu.js` and `blood-audio.js` are the same files as before, so the GPU entries in section 1 are all still there. [#46](https://github.com/anomalyco/blood-web/pull/46) would add a depth buffer (1.1).
 
 Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: small things that each cost a few minutes.
 
@@ -82,7 +102,7 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 
 ---
 
-## 3. Blood Compiler & Language (`v0.0.25`)
+## 3. Blood Compiler & Language
 
 ### 3.1 `region` Is a Reserved Keyword
 - **What happened**: Declaring `pub region: str` on a struct failed to parse (`syntax_error: 'region' is a keyword; use r#region to name it`).
@@ -93,7 +113,7 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 - **Workaround**: Escaped all literal dollar signs as `$$` (`"$$ACADVER"`, `"$$INSUNITS"`, and `"$$150"` in currency copy).
 
 ### 3.3 Math/Trig Function Discovery (`std.f32` / `std.f64` vs `std.math`)
-- **What happened**: Blood `0.0.25` does not have a `std.math` namespace; trig and float helpers live directly under `std.f32.*` and `std.f64.*` (`std.f64.sin`, `std.f64.cos`, `std.f64.sin_cos`, `std.f32.clamp`, `std.f32.max`, etc.).
+- **What happened**: Blood does not have a `std.math` namespace; trig and float helpers live directly under `std.f32.*` and `std.f64.*` (`std.f64.sin`, `std.f64.cos`, `std.f64.sin_cos`, `std.f32.clamp`, `std.f32.max`, etc.).
 - **Workaround**: look the functions up in `share/skill/std.sig` inside the Blood install. `blood/catalog/cad.blood` and `blood/cad3d` use `std.f64.sin_cos`.
 
 ### 3.4 Strict Ownership & `blood lint` Rules
@@ -121,9 +141,9 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 - **What happened**: `type Host = web.IslandHost<State, Msg>` is refused, because `type` only declares refined types.
 - **Workaround**: write the full type each time.
 
-### 3.9 Two patterns must name the same parameter alike
+### 3.9 Two patterns must name the same parameter alike (fixed)
 - **What happened**: routing `/og/c/{file}` next to `/og/c/{cat}/{sub}` compiles, then stops the server at startup with a route conflict.
-- **Workaround**: use the same name in the same position (`{cat}`).
+- **Workaround**: none needed since 0.0.26. Before, use the same name in the same position (`{cat}`).
 
 ### 3.10 The `svg` package draws no text
 - **What happened**: `svg.render` ignores `<text>`, and link previews need PNG images with a title on them.
@@ -157,9 +177,9 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 - **What happened**: native builds can use instructions of the build machine, which crash with `SIGILL` on older hosts.
 - **Workaround**: `BLOOD_CPU=generic` in the `Dockerfile`.
 
-### 4.2 Dependencies need an explicit fetch
+### 4.2 Dependencies need an explicit fetch (fixed)
 - **What happened**: on a clean checkout `blood build` stops with `official dependency bsqlite is not cached`.
-- **Workaround**: `scripts/build.sh` runs `blood pkg fetch` first. The image also copies `package.lock`, which used to be left out, and installs the matching Blood release instead of the latest.
+- **Now**: since 0.0.26 `blood build` and `blood check` download what `package.lock` names. The `Dockerfile` still runs `blood pkg fetch` as a step of its own, so that Docker keeps the packages between builds. The image also copies `package.lock`, which used to be left out, and installs the matching Blood release instead of the latest.
 
 ### 4.3 WASM needs `wasm-ld`
 - **What happened**: `--target wasm32-unknown-unknown` fails with `could not start wasm-ld` when only `clang` is installed.
@@ -181,9 +201,9 @@ Sections 1 to 4 go by where the problem is. Section 5 collects the paper cuts: s
 - **What happened**: `http` and `tls` need grants for the packages they depend on, and those are only read from `workspace.blood`.
 - **Workaround**: keep the grants there, and copy that file into the image.
 
-### 4.8 No helper serves a folder of files
-- **What happened**: every file needs a route and code that answers it. `HEAD` needs nothing extra: a `GET` route answers it too, although this list used to say otherwise.
-- **Workaround**: the server loads its files at startup.
+### 4.8 Serving a folder of files
+- **What happened**: this list used to say that no helper does it. `http.serve_file` does, and did in 0.0.25.
+- **What we do**: the server loads its files at startup instead. That keeps them compressed in memory, and lets it mark a file `immutable` only under its current address (1.5).
 
 ---
 

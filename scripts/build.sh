@@ -4,7 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 
 mkdir -p target
-blood pkg fetch
 blood build ssg.main --release --opt 2 --lto off -o target/ssg
 # BLOOD_CPU is for the server. The viewer would grow by half with it.
 env -u BLOOD_CPU blood build cad3d.root -o target/cad3d.wasm --emit cdylib --target wasm32-unknown-unknown --opt z

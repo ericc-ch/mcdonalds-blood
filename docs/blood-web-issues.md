@@ -10,6 +10,8 @@ They come from [our list of problems and workarounds](blood-issues-and-workaroun
 - Issues and pull requests on blood-web were searched for duplicates, open and closed. Related ones are mentioned.
 - The API names under "Expected" are suggestions.
 
+**These need another look before filing.** On December 30, 2026 `dev` moved to v4 (`7455e0e`), a rewrite with other names. We have not run the examples on it. From its source: `blood-gpu.js` did not change by a byte, so 1, 2, 3, 6, 8, 9 and 10 should still apply. 4 and 7 got wider, because v4 also has no event for a lost context and no hooks. 5 is fixed: `Response.body` is bytes.
+
 | # | Issue | Kind | Our workaround |
 | ---: | --- | --- | --- |
 | 1 | [`delete_buffer` leaves its vertex attribute enabled, so the next draw fails](#1-delete_buffer-leaves-its-vertex-attribute-enabled-so-the-next-draw-fails) | Bug | All our vertex layouts use the same four attributes, and no buffer is deleted |
