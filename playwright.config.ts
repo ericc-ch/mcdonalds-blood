@@ -15,7 +15,11 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
     // Software rendering, so the 3D viewer also works without a graphics card.
-    launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
+    launchOptions: {
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+      // On a Wayland desktop, Chromium asks the software renderer for Wayland support, which it does not have.
+      env: { ...process.env, WAYLAND_DISPLAY: undefined },
+    },
   },
   webServer: {
     // The server fills an empty database when it starts.
